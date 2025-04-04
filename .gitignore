@@ -1,0 +1,5 @@
+data/*
+__pycache__
+*.py.swp
+build/
+*.so
