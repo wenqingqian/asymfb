@@ -164,6 +164,7 @@ def initialize_model_parallel(
     num_pipeline_model_parallel_groups: int = world_size // pipeline_model_parallel_size
     num_split_model_parallel_groups: int = world_size // split_model_parallel_size
     num_data_parallel_groups: int = world_size // data_parallel_size
+    assert num_split_model_parallel_groups == 1, "split parallel groups must be 1"
 
     if virtual_pipeline_model_parallel_size is not None:
         if not pipeline_model_parallel_size > 2:
@@ -236,29 +237,68 @@ def initialize_model_parallel(
         'split model parallel group global rank is already initialized'
     # parent process in range(0, world_size)
     # initialize them both
-    for i in range(num_split_model_parallel_groups):
-        ranks = range(i * split_model_parallel_size,
-                    (i + 1) * split_model_parallel_size)
+    # for i in range(num_split_model_parallel_groups):
+    #     ranks = range(i * split_model_parallel_size,
+    #                 (i + 1) * split_model_parallel_size)
+    #     group = torch.distributed.new_group(ranks)
+    #     group_cpu = torch.distributed.new_group(ranks, backend="gloo")
+    #     if rank in ranks:
+    #         _SPLIT_MODEL_PARALLEL_GROUP = group
+    #         _SPLIT_MODEL_PARALLEL_GROUP_CPU = group_cpu
+    #         _SPLIT_GLOBAL_RANKS = ranks
+    #     #* if split model parallel is allowed, tensor model parallel group is initialized here!
+    #     if split_model_parallel_size > 1:
+    #         ranks_forward = [i * split_model_parallel_size]
+    #         ranks_backward = range(i * split_model_parallel_size + 1,
+    #                             (i + 1) * split_model_parallel_size)
+    #         group_forward = torch.distributed.new_group(ranks_forward)
+    #         group_backward = torch.distributed.new_group(ranks_backward)
+    #         if rank in ranks_forward:
+    #             _TENSOR_MODEL_PARALLEL_GROUP = group_forward
+    #         elif rank in ranks_backward:
+    #             _TENSOR_MODEL_PARALLEL_GROUP = group_backward
+    #* [wqq] simple
+    if split_model_parallel_size == 4:
+        ranks = [0,1,2,3]
         group = torch.distributed.new_group(ranks)
         group_cpu = torch.distributed.new_group(ranks, backend="gloo")
         if rank in ranks:
             _SPLIT_MODEL_PARALLEL_GROUP = group
             _SPLIT_MODEL_PARALLEL_GROUP_CPU = group_cpu
             _SPLIT_GLOBAL_RANKS = ranks
-        #* if split model parallel is allowed, tensor model parallel group is initialized here!
-        if split_model_parallel_size > 1:
-            ranks_forward = [i * split_model_parallel_size]
-            ranks_backward = range(i * split_model_parallel_size + 1,
-                                (i + 1) * split_model_parallel_size)
-            group_forward = torch.distributed.new_group(ranks_forward)
-            group_backward = torch.distributed.new_group(ranks_backward)
-            if rank in ranks_forward:
-                _TENSOR_MODEL_PARALLEL_GROUP = group_forward
-            elif rank in ranks_backward:
-                _TENSOR_MODEL_PARALLEL_GROUP = group_backward
+        ranks_forward = [0]
+        ranks_backward = [1,2,3]
+        group_forward = torch.distributed.new_group(ranks_forward)
+        group_backward = torch.distributed.new_group(ranks_backward)
+        if rank in ranks_forward:
+            _TENSOR_MODEL_PARALLEL_GROUP = group_forward
+        elif rank in ranks_backward:
+            _TENSOR_MODEL_PARALLEL_GROUP = group_backward
+    elif split_model_parallel_size == 8:
+        ranks = [0,1,2,3,4,5,6,7]
+        group = torch.distributed.new_group(ranks)
+        group_cpu = torch.distributed.new_group(ranks, backend="gloo")
+        if rank in ranks:
+            _SPLIT_MODEL_PARALLEL_GROUP = group
+            _SPLIT_MODEL_PARALLEL_GROUP_CPU = group_cpu
+            _SPLIT_GLOBAL_RANKS = ranks
+        ranks_forward_0 = [0]
+        ranks_forward_0 = [1]
+        ranks_backward = [2,3,4,5,6,7]
+        group_forward_0 = torch.distributed.new_group(ranks_forward_0)
+        group_forward_1 = torch.distributed.new_group(ranks_forward_1)
+        group_backward = torch.distributed.new_group(ranks_backward)
+        if rank in ranks_forward_0:
+            _TENSOR_MODEL_PARALLEL_GROUP = group_forward_0
+        elif rank in ranks_forward_1:
+            _TENSOR_MODEL_PARALLEL_GROUP = group_forward_1
+        elif rank in ranks_backward:
+            _TENSOR_MODEL_PARALLEL_GROUP = group_backward
+    else:
+        assert split_model_parallel_size == 1
 
     #@audit-ok
-    if split_model_parallel_size > 1:
+    if split_model_parallel_size == 4:
         global _SPLIT_PARALLEL_MIRROR_GROUP
         assert _SPLIT_GLOBAL_RANKS != None
         #@note please note, the following loop works because of the rank of 
@@ -281,9 +321,49 @@ def initialize_model_parallel(
             elif split_rank_in_this_group > 0 and split_rank_in_this_group < 4:
                 _SPLIT_PARALLEL_MIRROR_GROUP = [mirror_group_list[split_rank_in_this_group-1]]
                 assert rank in mirror_group_ranks_list[split_rank_in_this_group-1]
+            print(f"must come here: mirror rank list {mirror_group_ranks_list}, list {mirror_group_list}")
         if rank < world_size // 2:
             assert _SPLIT_PARALLEL_MIRROR_GROUP != None, \
                 "using split model parallel, un-initialized _SPLIT_PARALLEL_MIRROR_GROUP on rank {}".format(rank)
+    elif split_model_parallel_size == 8:        
+        assert _SPLIT_PARALLEL_MIRROR_GROUP is None
+        assert _SPLIT_GLOBAL_RANKS != None
+        #@note please note, the following loop works because of the rank of 
+        # split_parallel_group is strictly `offset+[0,1,2,3]`. may have a problem if not.
+        assert len(all_data_parallel_group_ranks) == 8
+
+        mirror_group_ranks_list = []
+        mirror_group_list = []
+        for backward_rank in range(2,8):
+            mirror_group_ranks_0 = all_data_parallel_group_ranks[0] + \
+                                   all_data_parallel_group_ranks[0+backward_rank]
+            mirror_group_ranks_1 = all_data_parallel_group_ranks[1] + \
+                                   all_data_parallel_group_ranks[1+backward_rank]
+            mirror_group_ranks_0.sort()
+            mirror_group_ranks_1.sort()
+
+            mirror_group_0 = torch.distributed.new_group(mirror_group_ranks_0)
+            mirror_group_1 = torch.distributed.new_group(mirror_group_ranks_1)
+
+            mirror_group_ranks_list_0.append(mirror_group_ranks_0)
+            mirror_group_ranks_list_1.append(mirror_group_ranks_1)
+
+            mirror_group_list_0.append(mirror_group_0)
+            mirror_group_list_1.append(mirror_group_1)
+
+        split_rank = rank
+        if split_rank == 0:
+            _SPLIT_PARALLEL_MIRROR_GROUP = mirror_group_list_0
+        elif split_rank == 1:
+            _SPLIT_PARALLEL_MIRROR_GROUP = mirror_group_list_1
+        elif split_rank_in_this_group > 1 and split_rank_in_this_group < 8:
+            _SPLIT_PARALLEL_MIRROR_GROUP = [mirror_group_list_0[split_rank-1], mirror_group_list_1[split_rank-1]]
+            assert rank in mirror_group_ranks_list_0[split_rank-1] and \
+                   rank in mirror_group_ranks_list_1[split_rank-1]
+        assert _SPLIT_PARALLEL_MIRROR_GROUP != None, \
+            "using split model parallel, un-initialized _SPLIT_PARALLEL_MIRROR_GROUP on rank {}".format(rank)
+    else:
+        assert split_model_parallel_size == 1
 
     # Build the pipeline model-parallel groups and embedding groups
     # (first and last rank in each pipeline model-parallel group).
