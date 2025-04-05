@@ -332,8 +332,10 @@ def initialize_model_parallel(
         # split_parallel_group is strictly `offset+[0,1,2,3]`. may have a problem if not.
         assert len(all_data_parallel_group_ranks) == 8
 
-        mirror_group_ranks_list = []
-        mirror_group_list = []
+        mirror_group_ranks_list_0 = []
+        mirror_group_ranks_list_1 = []
+        mirror_group_list_0 = []
+        mirror_group_list_1 = []
         for backward_rank in range(2,8):
             mirror_group_ranks_0 = all_data_parallel_group_ranks[0] + \
                                    all_data_parallel_group_ranks[0+backward_rank]
