@@ -321,7 +321,6 @@ def initialize_model_parallel(
             elif split_rank_in_this_group > 0 and split_rank_in_this_group < 4:
                 _SPLIT_PARALLEL_MIRROR_GROUP = [mirror_group_list[split_rank_in_this_group-1]]
                 assert rank in mirror_group_ranks_list[split_rank_in_this_group-1]
-            print(f"must come here: mirror rank list {mirror_group_ranks_list}, list {mirror_group_list}")
         if rank < world_size // 2:
             assert _SPLIT_PARALLEL_MIRROR_GROUP != None, \
                 "using split model parallel, un-initialized _SPLIT_PARALLEL_MIRROR_GROUP on rank {}".format(rank)
