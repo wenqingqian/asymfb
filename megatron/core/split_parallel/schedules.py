@@ -397,6 +397,8 @@ def forward_step_preprocess(forward_step_func,
     #@note somehow parallel_state.is_pipeline_last_stage() also need this.
     # for split_parallel_rank == 0 and pipeline_parallel_rank == last and pipeline_world_size > 1, \
     # input for postprocess will be None. Best way is to force preprocess here.
+    
+    #* [wqq] always True
     if parallel_state.is_pipeline_first_stage():
         with context_manager:
             output_tensor = forward_step_func.preprocess(data_iterator, model, do_vocab_embedding=True)
@@ -465,6 +467,8 @@ def forward_step_postprocess(forward_step_func,
 
     synchronize_rng_state("F2B")
     output_tensor = None
+    
+    #* [wqq] here is always True
     if parallel_state.is_pipeline_last_stage():
         assert input_tensor != None, \
             "at least provide something to tell what lm_output is like, need to build all-reduce buffer."

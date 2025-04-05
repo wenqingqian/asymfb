@@ -283,7 +283,7 @@ def initialize_model_parallel(
             _SPLIT_MODEL_PARALLEL_GROUP_CPU = group_cpu
             _SPLIT_GLOBAL_RANKS = ranks
         ranks_forward_0 = [0]
-        ranks_forward_0 = [1]
+        ranks_forward_1 = [1]
         ranks_backward = [2,3,4,5,6,7]
         group_forward_0 = torch.distributed.new_group(ranks_forward_0)
         group_forward_1 = torch.distributed.new_group(ranks_forward_1)
