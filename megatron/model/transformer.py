@@ -1261,8 +1261,7 @@ class ParallelTransformerLayer(MegatronModule):
         layernorm_output = self.input_layernorm(hidden_states)
         # Self attention.
 
-        # ![wqq] inference params is a Tensor??
-        inference_params = None
+        assert inference_params is None
 
         # print_rank_0(f"must come here 5.1: attn input shape:({layernorm_output.shape})")
         attention_output, attention_bias = \
@@ -1691,7 +1690,7 @@ class ParallelTransformer(MegatronModule):
                         custom(l, l + self.recompute_num_layers),
                         self.distribute_saved_activations,
                         hidden_states, attention_mask, encoder_output,
-                        enc_dec_attn_mask, rotary_pos_emb)
+                        enc_dec_attn_mask, None, rotary_pos_emb)
 
                 if l == 3:
                     lock_allow_store(False, 0)
