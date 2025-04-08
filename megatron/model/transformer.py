@@ -350,8 +350,6 @@ class CoreAttention(MegatronModule):
             coeff = self.layer_number
             self.norm_factor *= coeff
 
-        # print(f"[{__file__}] must come here : apply_query_key_layer_scaling({self.apply_query_key_layer_scaling}) :" 
-        #       f"             softmax in fp32({self.attention_softmax_in_fp32})")
         self.scale_mask_softmax = FusedScaleMaskSoftmax(
             self.fp16, self.bf16,
             self.attn_mask_type,
@@ -1263,14 +1261,12 @@ class ParallelTransformerLayer(MegatronModule):
 
         assert inference_params is None
 
-        # print_rank_0(f"must come here 5.1: attn input shape:({layernorm_output.shape})")
         attention_output, attention_bias = \
             self.self_attention(
                 layernorm_output,
                 attention_mask,
                 inference_params=inference_params,
                 rotary_pos_emb=rotary_pos_emb)
-        # print_rank_0(f"must come here 5.2: attn output shape:({attention_output.shape})")
 
 
         # Residual connection.
@@ -1335,7 +1331,6 @@ class ParallelTransformerLayer(MegatronModule):
 
         # MLP.
 
-        # print_rank_0(f"must come here 6: mlp input shape:({layernorm_output.shape})")
         mlp_output, mlp_bias = self.mlp(layernorm_output)
 
         #@audit-print
@@ -1534,8 +1529,6 @@ class ParallelTransformer(MegatronModule):
             args,
             args.model_type == ModelType.encoder_and_decoder,
             layer_type == LayerType.decoder)
-
-        # print_rank_0(f"must come here 4: num_layers: {self.num_layers}")
 
         self.drop_path_rates = [rate.item() for rate in torch.linspace(0, self.drop_path_rate, args.num_layers)]
 

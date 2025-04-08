@@ -556,7 +556,6 @@ class TransformerLanguageModel(MegatronModule):
                         enc_attn_mask,
                         inference_params=inference_params,
                         rotary_pos_emb=rotary_pos_emb)
-                    # print_rank_0("must come here 3: model over")
             else:
                 encoder_output = self.encoder_hidden_state
         else:
