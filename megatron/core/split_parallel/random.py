@@ -152,7 +152,7 @@ class SplitCheckpointFunction(torch.autograd.Function):
             #     split_tensor_into_1d_equal_chunks(args[0].data, new_buffer=True))
 
         # Store everything.
-        ctx.arg_list_without_tensor = list(map(lambda x: None if isinstance(x, torch.Tensor) else x, args))
+        # ctx.arg_list_without_tensor = list(map(lambda x: None if isinstance(x, torch.Tensor) else x, args))
         ctx.num_dict["args"] = []
         ctx.req_grad = []
         def tensor_need_deallocate(arg):
