@@ -3,3 +3,4 @@ __pycache__
 *.py.swp
 build/
 *.so
+output_wqq.*

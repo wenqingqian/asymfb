@@ -69,11 +69,11 @@ fi
 # Model type
 if [ "$2" = "opt6" ]; then
     MODEL_ARGS="
-        --num-layers 16 \
+        --num-layers 2 \
         --hidden-size 4608 \
         --num-attention-heads 36 \
         --seq-length 2048 \
-        --max-position-embeddings 2048\
+        --max-position-embeddings 2048 \
     "
 elif [ "$2" = "opt13" ]; then
     MODEL_ARGS="
