@@ -491,7 +491,8 @@ def train_step(forward_step_func, data_iterator,
     tensor_parallel.set_allow_store_mid_tensor(True)
     for name, param in model[0].named_parameters():
         # if "embedding" in name:
-        tensor_parallel.store_mid_tensor(name+"_grad", param.main_grad)
+        # tensor_parallel.store_mid_tensor(name+"_grad", param.main_grad)
+        pass
     tensor_parallel.set_allow_store_mid_tensor(False)
 
     #@audit-print
@@ -535,8 +536,9 @@ def train_step(forward_step_func, data_iterator,
             tensor_parallel.store_mid_tensor("grad_per_step", test_param.main_grad, data_category="grad")
     #@audit-print
     if update_successful:
-        optimizer.gather_model_params(args, timers)
+        # optimizer.gather_model_params(args, timers)
         # print("model param update successfully!")
+        pass
     else:
         pass
         # print("model param update unsuccessfully!")
@@ -1050,7 +1052,7 @@ def build_train_valid_test_data_loaders(
 
     # Data loader only on rank 0 of each model parallel group.
     if mpu.get_tensor_model_parallel_rank() == 0:
-
+        print(f"come here5: rank:{mpu.get_split_model_parallel_rank()}, vocab:{mpu.get_vocab_selective_split_parallel()}")
         # Number of train/valid/test samples.
         if args.train_samples:
             train_samples = args.train_samples

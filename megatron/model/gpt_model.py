@@ -5,7 +5,7 @@
 import torch
 
 from megatron import get_args
-from megatron.core import tensor_parallel
+from megatron.core import tensor_parallel, parallel_state
 from .module import MegatronModule
 
 from .enums import AttnMaskType
@@ -26,7 +26,11 @@ def post_language_model_processing(lm_output, labels, logit_weights,
         lm_output,
         logit_weights,
         parallel_output)
-
+    if parallel_state.get_split_model_parallel_world_size() == 8:
+        assert lm_output.shape[1] == get_args().micro_batch_size * 2, \
+            f"lm output shape should be [s b v], b should be {get_args().micro_batch_size*2} but {lm_output.shape[1]}"
+        assert output.shape[1] == get_args().micro_batch_size * 2, \
+            f"lm logits output shape should be [s b v], b should be {get_args().micro_batch_size*2} but {output.shape[1]}"
     if labels is None:
         # [s b h] => [b s h]
         return output.transpose(0,1).contiguous()
@@ -90,6 +94,7 @@ class GPTModel(MegatronModule):
                 ret_input_ids=None, ret_position_ids=None, ret_attn_mask=None,
                 labels=None, tokentype_ids=None, inference_params=None):
 
+        assert inference_params is None
         lm_output = self.language_model(
             input_ids,
             position_ids,

@@ -882,7 +882,7 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
                 else:
                     raw_dtype, mirroring_type = dtype
                     #@audit-ok
-                    if mirroring_type.value < 3 or mirroring_type == mpu.SPMirroringType.backward:
+                    if mirroring_type.value < 6 or mirroring_type == mpu.SPMirroringType.backward:
                         world_size = 2*data_parallel_world_size
                     else:
                         world_size = data_parallel_world_size
@@ -1005,7 +1005,7 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
                     pbuf_views[data_parallel_rank],
                     group=data_parallel_group,
                 )
-            elif mirroring_type.value < 3:
+            elif mirroring_type.value < 6:
                 #@note the synchronization here is moved to split_parallel/activation_agent:WeightAgent. no longer needed here.
                 if False:
                     # mpu.SPMirroringType.forward_split_0/1/2

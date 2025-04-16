@@ -39,6 +39,7 @@ _PIPELINE_MODEL_PARALLEL_SPLIT_RANK = None
 # These values enable us to change the mpu sizes on the fly.
 _MPU_TENSOR_MODEL_PARALLEL_WORLD_SIZE = None
 _MPU_SPLIT_MODEL_PARALLEL_WORLD_SIZE = None
+_MPU_TENSOR_MODEL_PARALLEL_WORLD_SIZE_IN_SPLIT = None
 _MPU_PIPELINE_MODEL_PARALLEL_WORLD_SIZE = None
 _MPU_TENSOR_MODEL_PARALLEL_RANK = None
 _MPU_SPLIT_MODEL_PARALLEL_RANK = None
@@ -75,6 +76,13 @@ _GLOBAL_MEMORY_BUFFER = None
 
 # temporarily store the world process group of torch.distributed.distributed_c10d when it is set to be parent_group
 _TORCH_ORIGINAL_WORLD_PROCESS_GROUP = None
+
+_SPLIT_FORWARD_RANKS  = None
+_SPLIT_BACKWARD_RANKS = None
+_SPLIT_MICRO_BATCH_SIZE = None
+_SPLIT8_RANK0_BROADCAST_GROUP = None
+_SPLIT8_RANK1_BROADCAST_GROUP = None
+_SPLIT8_RANK0_BROADCAST_GROUP_CPU = None
 
 def initialize_model_parallel(
     tensor_model_parallel_size: int = 1,
@@ -258,6 +266,10 @@ def initialize_model_parallel(
     #         elif rank in ranks_backward:
     #             _TENSOR_MODEL_PARALLEL_GROUP = group_backward
     #* [wqq] simple
+    global _SPLIT_FORWARD_RANKS
+    assert _SPLIT_FORWARD_RANKS is None
+    global _SPLIT_BACKWARD_RANKS
+    assert _SPLIT_BACKWARD_RANKS is None
     if split_model_parallel_size == 4:
         ranks = [0,1,2,3]
         group = torch.distributed.new_group(ranks)
@@ -268,6 +280,8 @@ def initialize_model_parallel(
             _SPLIT_GLOBAL_RANKS = ranks
         ranks_forward = [0]
         ranks_backward = [1,2,3]
+        _SPLIT_FORWARD_RANKS = ranks_forward
+        _SPLIT_BACKWARD_RANKS = ranks_backward
         group_forward = torch.distributed.new_group(ranks_forward)
         group_backward = torch.distributed.new_group(ranks_backward)
         if rank in ranks_forward:
@@ -275,6 +289,12 @@ def initialize_model_parallel(
         elif rank in ranks_backward:
             _TENSOR_MODEL_PARALLEL_GROUP = group_backward
     elif split_model_parallel_size == 8:
+        global _SPLIT8_RANK0_BROADCAST_GROUP
+        global _SPLIT8_RANK1_BROADCAST_GROUP
+        global _SPLIT8_RANK0_BROADCAST_GROUP_CPU
+        assert _SPLIT8_RANK0_BROADCAST_GROUP_CPU is None
+        assert _SPLIT8_RANK0_BROADCAST_GROUP is None
+        assert _SPLIT8_RANK1_BROADCAST_GROUP is None
         ranks = [0,1,2,3,4,5,6,7]
         group = torch.distributed.new_group(ranks)
         group_cpu = torch.distributed.new_group(ranks, backend="gloo")
@@ -285,9 +305,14 @@ def initialize_model_parallel(
         ranks_forward_0 = [0]
         ranks_forward_1 = [1]
         ranks_backward = [2,3,4,5,6,7]
+        _SPLIT_FORWARD_RANKS = ranks_forward_0+ranks_forward_1
+        _SPLIT_BACKWARD_RANKS = ranks_backward
         group_forward_0 = torch.distributed.new_group(ranks_forward_0)
         group_forward_1 = torch.distributed.new_group(ranks_forward_1)
         group_backward = torch.distributed.new_group(ranks_backward)
+        _SPLIT8_RANK0_BROADCAST_GROUP = torch.distributed.new_group(ranks_forward_0+ranks_backward)
+        _SPLIT8_RANK0_BROADCAST_GROUP_CPU = torch.distributed.new_group(ranks_forward_0+ranks_backward, backend="gloo")
+        _SPLIT8_RANK1_BROADCAST_GROUP = torch.distributed.new_group(ranks_forward_1+ranks_backward)
         if rank in ranks_forward_0:
             _TENSOR_MODEL_PARALLEL_GROUP = group_forward_0
         elif rank in ranks_forward_1:
@@ -337,9 +362,9 @@ def initialize_model_parallel(
         mirror_group_list_1 = []
         for backward_rank in range(2,8):
             mirror_group_ranks_0 = all_data_parallel_group_ranks[0] + \
-                                   all_data_parallel_group_ranks[0+backward_rank]
+                                   all_data_parallel_group_ranks[backward_rank]
             mirror_group_ranks_1 = all_data_parallel_group_ranks[1] + \
-                                   all_data_parallel_group_ranks[1+backward_rank]
+                                   all_data_parallel_group_ranks[backward_rank]
             mirror_group_ranks_0.sort()
             mirror_group_ranks_1.sort()
 
@@ -357,10 +382,10 @@ def initialize_model_parallel(
             _SPLIT_PARALLEL_MIRROR_GROUP = mirror_group_list_0
         elif split_rank == 1:
             _SPLIT_PARALLEL_MIRROR_GROUP = mirror_group_list_1
-        elif split_rank_in_this_group > 1 and split_rank_in_this_group < 8:
-            _SPLIT_PARALLEL_MIRROR_GROUP = [mirror_group_list_0[split_rank-1], mirror_group_list_1[split_rank-1]]
-            assert rank in mirror_group_ranks_list_0[split_rank-1] and \
-                   rank in mirror_group_ranks_list_1[split_rank-1]
+        elif split_rank > 1 and split_rank < 8:
+            _SPLIT_PARALLEL_MIRROR_GROUP = [mirror_group_list_0[split_rank-2], mirror_group_list_1[split_rank-2]]
+            assert rank in mirror_group_ranks_list_0[split_rank-2] and \
+                   rank in mirror_group_ranks_list_1[split_rank-2]
         assert _SPLIT_PARALLEL_MIRROR_GROUP != None, \
             "using split model parallel, un-initialized _SPLIT_PARALLEL_MIRROR_GROUP on rank {}".format(rank)
     else:
@@ -565,6 +590,18 @@ def get_split_model_parallel_world_size():
         return _MPU_SPLIT_MODEL_PARALLEL_WORLD_SIZE
     return torch.distributed.get_world_size(group=get_split_model_parallel_group())
 
+def get_tensor_model_parallel_world_size_in_split():
+    """Return world size for the tensor model parallel group in split."""
+    global _MPU_TENSOR_MODEL_PARALLEL_WORLD_SIZE_IN_SPLIT
+    if _MPU_TENSOR_MODEL_PARALLEL_WORLD_SIZE_IN_SPLIT is not None:
+        return _MPU_TENSOR_MODEL_PARALLEL_WORLD_SIZE_IN_SPLIT
+    world_size = torch.distributed.get_world_size(group=get_split_model_parallel_group())
+    if world_size == 4:
+        return 3
+    elif world_size == 8:
+        return 6
+    assert 0
+    #TODO[wqq] It looks the same as using method `get_tensor_model_parallel_world_size`
 
 def get_pipeline_model_parallel_world_size():
     """Return world size for the pipeline model parallel group."""
@@ -660,7 +697,7 @@ def is_rank_lm_output_master(backward=False):
 
 def is_rank_split_parallel_forward():
     rank = torch.distributed.get_rank()
-    split_forward_rank = get_split_model_parallel_forward_rank()
+    split_forward_rank = get_split_model_parallel_forward_ranks()[0]
     return rank == split_forward_rank
 
 
@@ -762,13 +799,14 @@ def get_tensor_model_parallel_src_rank():
     global_rank = torch.distributed.get_rank()
     split_world_size = get_split_model_parallel_world_size()
     local_world_size = get_tensor_model_parallel_world_size()
+    split_world_chunk_size = int(split_world_size / 4)
     if split_world_size > 1:
         if local_world_size == 1:
             return global_rank
-        elif local_world_size == split_world_size-1:
-            return (global_rank // split_world_size) * split_world_size + 1
+        elif local_world_size == split_world_size-split_world_chunk_size:
+            return split_world_chunk_size
         elif local_world_size == split_world_size:
-            return (global_rank // local_world_size) * local_world_size
+            return 0
         else:
             assert 0, "using split model parallel, but tensor parallel size not matching! \
                         rank {}, t({}) v.s. s({})".format(global_rank, local_world_size, split_world_size)
@@ -826,19 +864,33 @@ def get_pipeline_model_parallel_prev_rank():
     return _PIPELINE_GLOBAL_RANKS[(rank_in_pipeline - 1) % world_size]
 
 
-def get_split_model_parallel_forward_rank():
+def get_split_model_parallel_forward_ranks():
     """Return the global rank that serves as the forwarder in the split group"""
-    assert _SPLIT_GLOBAL_RANKS is not None, \
+    assert _SPLIT_FORWARD_RANKS is not None, \
         "Split parallel group global rank is not initialized"
-    return _SPLIT_GLOBAL_RANKS[0]
+    return _SPLIT_FORWARD_RANKS
 
 
 def get_split_model_parallel_backward_ranks():
     """Return the global ranks that serve as the backwarder in the split group, a list"""
-    assert _SPLIT_GLOBAL_RANKS is not None, \
+    assert _SPLIT_BACKWARD_RANKS is not None, \
         "Split parallel group is not initialized"
-    return _SPLIT_GLOBAL_RANKS[1:]
+    return _SPLIT_BACKWARD_RANKS
 
+def get_split8_rank0_broadcast_group():
+    assert _SPLIT8_RANK0_BROADCAST_GROUP is not None, \
+        "Split8 rank0 broadcast group is not initialized"
+    return _SPLIT8_RANK0_BROADCAST_GROUP
+
+def get_split8_rank0_broadcast_group_cpu():
+    assert _SPLIT8_RANK0_BROADCAST_GROUP_CPU is not None, \
+        "Split8 rank0 broadcast group is not initialized"
+    return _SPLIT8_RANK0_BROADCAST_GROUP_CPU
+
+def get_split8_rank1_broadcast_group():
+    assert _SPLIT8_RANK1_BROADCAST_GROUP is not None, \
+        "Split8 rank1 broadcast group is not initialized"
+    return _SPLIT8_RANK1_BROADCAST_GROUP
 
 def get_data_parallel_world_size():
     """Return world size for the data parallel group."""
@@ -883,11 +935,14 @@ class SPMirroringType(enum.Enum):
     forward_split_0 = 0
     forward_split_1 = 1
     forward_split_2 = 2
-    backward = 3
+    forward_split_3 = 3
+    forward_split_4 = 4
+    forward_split_5 = 5
+    backward = 6
     # default for non-split_model_parallel
-    tensor_parallel = 4
+    tensor_parallel = 7
     #default for split_model_parallel
-    split_parallel_fully_shared = 5
+    split_parallel_fully_shared = 8
 
 def set_parameter_parallel_mirroring_type(param, mirroring_type=None):
     # if not using split model parallel, bypass this.
@@ -899,6 +954,12 @@ def set_parameter_parallel_mirroring_type(param, mirroring_type=None):
             mirroring_type = SPMirroringType.forward_split_1
         elif mirroring_type == 2:
             mirroring_type = SPMirroringType.forward_split_2
+        elif mirroring_type == 3:
+            mirroring_type = SPMirroringType.forward_split_3
+        elif mirroring_type == 4:
+            mirroring_type = SPMirroringType.forward_split_4
+        elif mirroring_type == 5:
+            mirroring_type = SPMirroringType.forward_split_5
         else:
             assert 0, "using int({}) as mirroring type is only allowed for 0/1/2".format(mirroring_type)
     if get_split_model_parallel_world_size() > 1:
@@ -954,6 +1015,8 @@ def destroy_model_parallel():
     _MPU_TENSOR_MODEL_PARALLEL_WORLD_SIZE = None
     global _MPU_SPLIT_MODEL_PARALLEL_WORLD_SIZE
     _MPU_SPLIT_MODEL_PARALLEL_WORLD_SIZE = None
+    global _MPU_TENSOR_MODEL_PARALLEL_WORLD_SIZE_IN_SPLIT
+    _MPU_TENSOR_MODEL_PARALLEL_WORLD_SIZE_IN_SPLIT = None
     global _MPU_PIPELINE_MODEL_PARALLEL_WORLD_SIZE
     _MPU_PIPELINE_MODEL_PARALLEL_WORLD_SIZE = None
     global _MPU_TENSOR_MODEL_PARALLEL_RANK
@@ -964,3 +1027,35 @@ def destroy_model_parallel():
     _MPU_PIPELINE_MODEL_PARALLEL_RANK = None
     global _GLOBAL_MEMORY_BUFFER
     _GLOBAL_MEMORY_BUFFER = None
+    global _SPLIT_FORWARD_RANKS
+    _SPLIT_FORWARD_RANKS = None
+    global _SPLIT_BACKWARD_RANKS
+    _SPLIT_BACKWARD_RANKS = None
+    global _SPLIT8_RANK0_BROADCAST_GROUP
+    _SPLIT8_RANK0_BROADCAST_GROUP = None
+    global _SPLIT8_RANK1_BROADCAST_GROUP
+    _SPLIT8_RANK1_BROADCAST_GROUP = None
+    global _SPLIT8_RANK0_BROADCAST_GROUP_CPU
+    _SPLIT8_RANK0_BROADCAST_GROUP_CPU = None
+
+def get_split_forward_ranks():
+    assert _SPLIT_FORWARD_RANKS is not None
+    return _SPLIT_FORWARD_RANKS
+
+def get_split_backward_ranks():
+    assert _SPLIT_BACKWARD_RANKS is not None
+    return _SPLIT_BACKWARD_RANKS
+
+def get_micro_batch_size(batch=None):
+    if _SPLIT_MICRO_BATCH_SIZE is None:
+        assert batch is not None
+        print(f"come here: rank:{get_split_model_parallel_rank()}, batch:{_SPLIT_MICRO_BATCH_SIZE}")
+        assert get_split_model_parallel_world_size() == 4
+
+        return batch
+    print(f"come here: rank:{get_split_model_parallel_rank()}, batch:{_SPLIT_MICRO_BATCH_SIZE}")
+    return _SPLIT_MICRO_BATCH_SIZE
+
+def set_micro_batch_size(batch):
+    global _SPLIT_MICRO_BATCH_SIZE
+    _SPLIT_MICRO_BATCH_SIZE = batch

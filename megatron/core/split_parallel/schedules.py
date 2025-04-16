@@ -628,7 +628,7 @@ def forward_backward_split_selective(*,
                             grad_sync_func: Optional[Callable] = None, # unused
                             param_sync_func: Optional[Callable] = None, # unused
                             optimizer=None):
-
+    args = get_args()
     set_global_model(model[0])
 
     assert parallel_state.get_split_model_parallel_world_size() > 1, \
@@ -682,6 +682,7 @@ def forward_backward_split_selective(*,
     input_tensor, output_tensor_grad = None, None
 
     pipeline_rank = parallel_state.get_pipeline_model_parallel_rank()
+    #*[wqq] pipeline_rank is always 0
     recv_tensor_shapes = get_tensor_shapes(rank=pipeline_rank-1,
                                            model_type=model_type,
                                            tensor_shape=tensor_shape,
@@ -693,25 +694,35 @@ def forward_backward_split_selective(*,
                                            decoder_seq_length=decoder_seq_length,
                                            sequence_parallel=sequence_parallel)
     split_rank = parallel_state.get_split_model_parallel_rank()
+    split_forward_ranks = parallel_state.get_split_forward_ranks()
+
     if parallel_state.get_split_model_parallel_world_size() != 1:
         seq_length, micro_batch_size, hidden_size = tensor_shape
+        # assert micro_batch_size == args.micro_batch_size * 2
         split_grad_shape = [(micro_batch_size, hidden_size)]
 
     # forwarding and backwarding
     forward_stage_io = {}
     forward_stage_io_last = {}
     # do warmup-forward
+
+    buffer_zero = torch.zeros((args.seq_length, args.micro_batch_size, args.hidden_size), dtype=torch.float16, device=torch.cuda.current_device())
+    buffer_zero.requires_grad = False
+
     set_activationagent_warmup(True)
+    #*[wqq] store forward_stage_io["preprocess"]
     preprocess_output = forward_step_preprocess(forward_step_func, data_iterator, model,
                                                 timers, forward_stage_io, dtype, enable_autocast)
-    if split_rank != 0:
+    if split_rank not in split_forward_ranks:
+        #*[wqq] store forward_stage_io["main"]
         main_output = forward_step_main(forward_step_func, model, preprocess_output, timers,
                                         forward_stage_io, dtype, enable_autocast)
     else:
         main_output = torch.zeros_like(preprocess_output)
         main_output.requires_grad = True
-    
+
     synchronize_rng_state("B2F")
+    #*[wqq] store forward_stage_io["postprocess"]
     post_process_output = forward_step_postprocess(forward_step_func, model, main_output,
                                                     forward_stage_io, forward_data_store, num_microbatches,
                                                     timers, collect_non_loss_data, dtype, enable_autocast)
@@ -720,22 +731,28 @@ def forward_backward_split_selective(*,
         # symbol below: l-last, t-this, f-forward, b-backward, r-preprocess, m-main, o-postprocess
         # each iteration contains: lbo-tfr-[lbm & tfm]-lbr-tfo
         forward_stage_io_last = forward_stage_io
-        if split_rank == 0:
+        if split_rank in split_forward_ranks:
             forward_stage_io = {}
         else:
             # for backward-GPUs, the main transformer model graph should not be destroyed.
             # retain it by retaining its input tensor and output tensor.
             forward_stage_io = {"main": forward_stage_io_last["main"]}
         # lbo
+        #*[wqq] access forward_stage_io_last["postprocess"]
         main_output_grad = backward_step_post_process(grad_scaler, forward_stage_io_last, None, model_type,
                                                     timers, deallocate_pipeline_outputs)
         # tfr
+        #*[wqq] store forward_stage_io["preprocess"]
         preprocess_output = forward_step_preprocess(forward_step_func, data_iterator, model,
                                                     timers, forward_stage_io, dtype, enable_autocast)
+        assert preprocess_output.shape[0] == args.seq_length \
+               and preprocess_output.shape[1] == \
+                   parallel_state.get_split_model_parallel_world_size() / 4 * args.micro_batch_size
         if k==0:
             get_weight_agent().change_schedule_state(True)
-        if split_rank != 0:
+        if split_rank not in split_forward_ranks:
             # lbm
+            #*[wqq] access forward_stage_io_last["main"]
             preprocess_output_grad = backward_step_main(grad_scaler, forward_stage_io_last, main_output_grad, model_type,
                                                         timers, deallocate_pipeline_outputs)
             #@audit-print
@@ -749,9 +766,21 @@ def forward_backward_split_selective(*,
             main_output.requires_grad = True
         else:
             # tfm
+            #*[wqq] store forward_stage_io["main"]
+            if parallel_state.get_split_model_parallel_world_size() == 8:
+                preprocess_output_0, preprocess_output_1 = torch.split(preprocess_output, split_size_or_sections=args.micro_batch_size, dim=1)
+                preprocess_output = preprocess_output_0.detach() if split_rank == 0 else preprocess_output_1.detach()
+                preprocess_output.requires_grad = True
+            assert preprocess_output.shape[1] == args.micro_batch_size, f"Batch should be {args.micro_batch_size}, but sbh is {preprocess_output.shape}"
             main_output = forward_step_main(forward_step_func, model, preprocess_output, timers,
                                             forward_stage_io, dtype, enable_autocast)
             preprocess_output_grad = torch.zeros_like(main_output_grad)
+            if parallel_state.get_split_model_parallel_world_size() == 8:
+                with torch.no_grad():
+                    main_output = torch.concat([main_output, buffer_zero] if split_rank == 0 else [buffer_zero, main_output], dim=1)
+                main_output.detach()
+                main_output.requires_grad = True
+        print(f"must come here222: rank:{split_rank}, main_output:{main_output.shape}")
         if k == 0:
             #@note this may not be the best place to start this. the broadcast caused here may interfere the broadcast of backward of preprocess. can be started earlier, but need to tell activation agent.
             set_activationagent_warmup(False)
@@ -759,9 +788,11 @@ def forward_backward_split_selective(*,
             # print("[rank {}]: warmup succeeded!".format(split_rank))
             get_weight_agent().change_schedule_state(False)
         # lbr
+        #*[wqq] access forward_stage_io_last["preprocess"]
         backward_step_pre_process(grad_scaler, forward_stage_io_last, preprocess_output_grad, model_type,
                                 timers, deallocate_pipeline_outputs)
         # tfo
+        #*[wqq] store forward_stage_io["postprocess"]
         post_process_output = forward_step_postprocess(forward_step_func, model, main_output,
                                                         forward_stage_io, forward_data_store, num_microbatches,
                                                         timers, collect_non_loss_data, dtype, enable_autocast)
@@ -771,7 +802,7 @@ def forward_backward_split_selective(*,
 
     # do cooldown-backward
     forward_stage_io_last = forward_stage_io
-    if split_rank == 0:
+    if split_rank in split_forward_ranks:
         forward_stage_io = {}
     else:
         # for backward-GPUs, the main transformer model graph should not be destroyed.
@@ -780,7 +811,7 @@ def forward_backward_split_selective(*,
     main_output_grad = backward_step_post_process(grad_scaler, forward_stage_io_last, None, model_type,
                                                 timers, deallocate_pipeline_outputs)
     finalize_activationagent()
-    if split_rank != 0:
+    if split_rank not in split_forward_ranks:
         preprocess_output_grad = backward_step_main(grad_scaler, forward_stage_io_last, main_output_grad, model_type,
                                                     timers, deallocate_pipeline_outputs)
         #@audit-print

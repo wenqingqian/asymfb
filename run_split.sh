@@ -182,5 +182,4 @@ torchrun $DISTRIBUTED_ARGS ./pretrain_gpt.py \
     --no-load-rng \
     --no-load-optim \
     --distributed-timeout-minutes 10000 \
-    --no-store-mid-tensor \
     &> "$LOG_PATH/$1-$2-$3.log"

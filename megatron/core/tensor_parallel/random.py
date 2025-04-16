@@ -17,6 +17,7 @@ from megatron.core.parallel_state import (
     get_tensor_model_parallel_world_size,
     get_split_model_parallel_world_size,
     get_split_model_parallel_rank,
+    get_split_model_parallel_forward_ranks
 )
 
 from .utils import (
@@ -190,14 +191,14 @@ def model_parallel_cuda_manual_seed(seed):
         split_world_size = get_split_model_parallel_world_size()
         split_rank = get_split_model_parallel_rank()
         print("by zhang: {} trying to set _MODEL_PARALLEL_RNG_TRACKER_NAME!".format(split_rank))
-        if split_rank != 0:
-            _MODEL_PARALLEL_RNG_TRACKER_NAME = _MODEL_PARALLEL_RNG_TRACKER_NAME_BASE + str(split_rank-1)
+        if split_rank not in get_split_model_parallel_forward_ranks():
+            _MODEL_PARALLEL_RNG_TRACKER_NAME = _MODEL_PARALLEL_RNG_TRACKER_NAME_BASE + str(split_rank-int(split_world_size/4))
         else:
             _MODEL_PARALLEL_RNG_TRACKER_NAME = []
-            for backward_index in range(split_world_size-1):
+            for backward_index in range(split_world_size-int(split_world_size/4)):
                 _MODEL_PARALLEL_RNG_TRACKER_NAME.append(_MODEL_PARALLEL_RNG_TRACKER_NAME_BASE + str(backward_index))
             # NOTE: the forward GPU of split model parallel should not use default tracker name!
-        for backward_index in range(split_world_size-1):
+        for backward_index in range(split_world_size-int(split_world_size/4)):
             tensor_model_parallel_seed = offset + backward_index
             _CUDA_RNG_STATE_TRACKER.add(_MODEL_PARALLEL_RNG_TRACKER_NAME_BASE + str(backward_index),
                                     tensor_model_parallel_seed)

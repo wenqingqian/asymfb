@@ -10,7 +10,7 @@ from megatron.core.parallel_state import (
     get_split_model_parallel_group_cpu,
     get_split_model_parallel_rank,
     get_split_model_parallel_world_size,
-    get_split_model_parallel_forward_rank,
+    get_split_model_parallel_forward_ranks,
     get_global_memory_buffer,
     initialize_model_parallel,
     destroy_model_parallel,
@@ -280,7 +280,7 @@ def sender_comm_async_op(buffer_tensor, comm_group, method="broadcast", batch=Fa
   method = _COMM_METHOD
   if method == "broadcast":
     assert not batch, "batchified broadcast is not supported by torch. only isend/recv method is allowed to use it."
-    src = get_split_model_parallel_forward_rank()
+    src = get_split_model_parallel_forward_ranks()[0]
     return torch.distributed.broadcast(buffer_tensor, src=src, group=comm_group, async_op=True)
   elif method == "isend/recv":
     if batch:
@@ -296,7 +296,7 @@ def recver_comm_async_op(buffer_tensor, comm_group, method="broadcast", batch=Fa
   method = _COMM_METHOD
   if method == "broadcast":
     assert not batch, "batchified broadcast is not supported by torch. only isend/recv method is allowed to use it."
-    src = get_split_model_parallel_forward_rank()
+    src = get_split_model_parallel_forward_ranks()[0]
     return torch.distributed.broadcast(buffer_tensor, src=src, group=comm_group, async_op=True)
   elif method == "isend/recv":
     if batch:

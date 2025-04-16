@@ -9,6 +9,7 @@ from megatron.core.parallel_state import (
     is_rank_lm_output_master,
     get_split_model_parallel_group,
     get_split_model_parallel_world_size,
+    get_split_model_parallel_rank
 )
 from .utils import split_tensor_along_last_dim
 from megatron.core.split_parallel.activation_agent import get_activation_agent, get_doing_recomputation
@@ -158,6 +159,7 @@ class _ReduceFromModelParallelRegion(torch.autograd.Function):
             if not get_doing_recomputation():
                 # if is really doing forward, do _reduce, and set value to activation agent
                 result = _reduce(input_)
+                print(f"reduce here:{get_split_model_parallel_rank()}")
                 activation_agent.implicit_set_tensor("reduce", result)
             else:
                 # if is doing recomputation, don't do _reduce. Instead, directly get result from activation agent
@@ -184,6 +186,7 @@ class _MimicReduceFromModelParallelRegion(torch.autograd.Function):
             if not get_doing_recomputation():
                 # if is really doing forward, do _reduce, and set value to activation agent
                 result = input_
+                print(f"mimicreduce here:{get_split_model_parallel_rank()}")
                 activation_agent.implicit_set_tensor("reduce", result)
             else:
                 # if is doing recomputation, don't do _reduce. Instead, directly get result from activation agent
@@ -205,12 +208,14 @@ class _BroadcastToModelParallelRegion(torch.autograd.Function):
         return _reduce(input_)
 
     @staticmethod
-    def forward(ctx, input_, broadcast_on_forward=True):
+    def forward(ctx, input_, broadcast_on_forward=True, split_size=4):
         ctx.broadcast_on_forward = broadcast_on_forward
         if broadcast_on_forward:
             if not is_rank_lm_output_master():
                 with torch.no_grad():
                     input_.zero_()
+        if split_size == 8:
+            output1 = _reduce()
         output = _reduce(input_)
         return output
 
@@ -231,9 +236,9 @@ class _BroadcastToModelParallelRegion(torch.autograd.Function):
                     grad_output.zero_()
         grad_input = _reduce(grad_output)
         if not permute:
-            return grad_input, None
+            return grad_input, None, None
         else:
-            return grad_input.permute(1,0,2), None
+            return grad_input.permute(1,0,2), None, None
 
 
 class _ScatterToModelParallelRegion(torch.autograd.Function):

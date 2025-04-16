@@ -96,7 +96,7 @@ class ChunkedMLP(MegatronModule):
 
         self.add_bias = args.add_bias_linear
 
-        self.chunk_num = mpu.get_split_model_parallel_world_size() - 1
+        self.chunk_num = mpu.get_tensor_model_parallel_world_size_in_split()
 
 
         # Project to 4h. If using swiglu double the output width, see https://arxiv.org/pdf/2002.05202.pdf
@@ -336,7 +336,7 @@ class CoreAttention(MegatronModule):
         if not split_parallel_chunked:
             world_size = mpu.get_tensor_model_parallel_world_size()
         else:
-            world_size = mpu.get_split_model_parallel_world_size() - 1
+            world_size = mpu.get_tensor_model_parallel_world_size_in_split()
         self.hidden_size_per_partition = core.utils.divide(projection_size,
                                                            world_size)
         self.hidden_size_per_attention_head = core.utils.divide(
@@ -559,7 +559,7 @@ class ChunkedAttention(MegatronModule):
         projection_size = args.kv_channels * args.num_attention_heads
 
         # Per attention head and per partition values.
-        world_size = mpu.get_split_model_parallel_world_size() - 1
+        world_size = mpu.get_tensor_model_parallel_world_size_in_split()
         self.chunk_num = world_size
         self.hidden_size_per_attention_head = core.utils.divide(
             projection_size, args.num_attention_heads)
@@ -1169,7 +1169,7 @@ class ParallelTransformerLayer(MegatronModule):
         self.fp32_residual_connection = args.fp32_residual_connection
 
         self.split_parallel_forward = (mpu.get_split_model_parallel_world_size() > 1) and \
-                                        (mpu.get_split_model_parallel_rank() == 0)
+                                      (mpu.get_split_model_parallel_rank() in mpu.get_split_forward_ranks())
         if mpu.get_split_model_parallel_world_size() > 1:
             get_weight_agent().next_layer()
         
@@ -1737,6 +1737,33 @@ class ParallelTransformer(MegatronModule):
     def forward(self, hidden_states, attention_mask,
                 encoder_output=None, enc_dec_attn_mask=None,
                 inference_params=None, rotary_pos_emb=None):
+
+        if isinstance(attention_mask, torch.Tensor):
+            print(f"must1: attnmask: {attention_mask.shape}")
+        elif attention_mask == None:
+            print(f"must1: attnmask: None:{type(attention_mask)}")
+        else:
+            print(f"must1: attnmask: {type(attention_mask)}")
+        if isinstance(encoder_output, torch.Tensor):
+            print(f"must1: encoderoutput: {encoder_output.shape}")
+        elif encoder_output == None:
+            print(f"must1: encoderoutput: None:{type(encoder_output)}")
+        else:
+            print(f"must1: encoderoutput: {type(encoder_output)}")
+        if isinstance(enc_dec_attn_mask, torch.Tensor):
+            print(f"must1: enc_dec_attn_mask: {enc_dec_attn_mask.shape}")
+        elif enc_dec_attn_mask == None:
+            print(f"must1: enc_dec_attn_mask: None:{type(enc_dec_attn_mask)}")
+        else:
+            print(f"must1: enc_dec_attn_mask: {type(enc_dec_attn_mask)}")
+        if isinstance(rotary_pos_emb, torch.Tensor):
+            print(f"must1: rotary_pos_emb: {rotary_pos_emb.shape}")
+        elif rotary_pos_emb == None:
+            print(f"must1: rotary_pos_emb: None:{type(rotary_pos_emb)}")
+        else:
+            print(f"must1: rotary_pos_emb: {type(rotary_pos_emb)}")
+
+        assert inference_params is None
         # hidden_states: [s, b, h]
         #@audit-print
         tensor_parallel.check_rng_state("right_into_transformer")

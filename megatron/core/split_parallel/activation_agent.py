@@ -10,10 +10,13 @@ from megatron.core.parallel_state import (
     get_global_memory_buffer,
     destroy_model_parallel,
     set_split_model_parallel_warmup,
-    get_split_model_parallel_forward_rank,
+    get_split_model_parallel_forward_ranks,
     get_split_model_parallel_backward_ranks,
     get_split_model_parallel_group_cpu,
     get_split_model_parallel_group,
+    get_split8_rank0_broadcast_group,
+    get_split8_rank0_broadcast_group_cpu,
+    get_split8_rank1_broadcast_group
 )
 
 from megatron.core.tensor_parallel.logging import do_log, store_mid_tensor, set_allow_store_mid_tensor
@@ -50,6 +53,12 @@ class WeightAgent:
     self.schedule_state = False
     self.last_schedule_reqs = []
     self.check_buffer_list = []
+    self.rank = get_split_model_parallel_rank()
+    src_rank = get_split_model_parallel_forward_ranks()
+    is_split_8 = True if len(src_rank) == 2 else False
+    self.split4 = not is_split_8
+    self.split8 = is_split_8
+    self.tracker_id_list = [0,1,2] if self.split4 else [0,1,2,3,4,5]
 
   def get_empty_weight(self, dtype, shape, device=torch.device("cpu"), tracker_id=None):
     tensor_name = (self.bucket_major_version, self.bucket_minor_version, tracker_id)
@@ -63,7 +72,10 @@ class WeightAgent:
   def next_layer(self):
     if self.bucket_major_version != -1 and not self.bucket_tamed:
       #@note here we assume tracker_id is 0,1,2. this is valid temporarily.
-      tracker_ids = [None] if get_split_model_parallel_rank() != 0 else [0,1,2]
+      if self.rank in get_split_model_parallel_forward_ranks():
+        tracker_ids = self.tracker_id_list
+      else:
+        tracker_ids = [None]
       for tracker_id in tracker_ids:
         bucket_name = ("bucket", self.bucket_major_version, tracker_id)
         get_global_memory_buffer().tame_bucketed_tensor(bucket_name, mode="weight")
@@ -94,7 +106,7 @@ class WeightAgent:
       if self.bucket_major_version != self.bucket_major_version_max:
         self.sync_next_bucket()
       if self.bucket_major_version == 0:
-        if get_split_model_parallel_rank() != 0:
+        if self.rank not in get_split_model_parallel_forward_ranks():
           self.wait_last_schedule()
           # in case self.bucket_major_version_max==0, set this.
           if self.bucket_major_version != self.bucket_major_version_max:
@@ -117,20 +129,20 @@ class WeightAgent:
   def sync_next_bucket(self):
     self.next_layer()
     group = get_split_model_parallel_group()
-    if get_split_model_parallel_rank() != 0:
+    if self.rank not in get_split_model_parallel_forward_ranks():
       bucket_name = ("bucket", self.bucket_major_version, None)
-      dst_rank = get_split_model_parallel_forward_rank()
+      dst_rank = get_split_model_parallel_forward_ranks()
       buffer_dict = get_global_memory_buffer().get_full_tensor_in_bucket(bucket_name)
       assert len(buffer_dict)==1
       for dtype,buffer in buffer_dict.items():
-        send_ops = [torch.distributed.P2POp(torch.distributed.isend, buffer, dst_rank, group=group)]
+        send_ops = [torch.distributed.P2POp(torch.distributed.isend, buffer, dst_rank[x], group=group) for x in dst_rank]
         self.check_buffer_list.append([bucket_name, buffer])
       with torch.no_grad():
         self.last_schedule_reqs = torch.distributed.batch_isend_irecv(send_ops)
     else:
       #@note here we assume tracker_id is 0,1,2. this is valid temporarily.
       recv_ops = []
-      for tracker_id in [0,1,2]:
+      for tracker_id in self.tracker_id_list:
         bucket_name = ("bucket", self.bucket_major_version, tracker_id)
         src_rank = get_split_model_parallel_backward_ranks()[tracker_id]
         buffer_dict = get_global_memory_buffer().get_full_tensor_in_bucket(bucket_name)
@@ -146,6 +158,7 @@ class ActivationAgent:
   When a layer produces a tensor to be send, it is passed to ActivationAgent with a buffer name, it will be sent to the partner agent. the agent owns a subprocess(on init), which share tensor buffer with its parentprocess.
   """
   def __init__(self, init_only=False):
+    args = get_args()
     self.id2obj_dict = {}
     self.child_fully_initialized = False
     self.copy_count = -1
@@ -155,6 +168,20 @@ class ActivationAgent:
     self.bucket_implicit_minor_list = [[]]
     self.bucket_implicit_minor_cursor = [0, 0]
     self.bucket_tamed = False
+    self.hidden_states_size = torch.Size([3 * args.micro_batch_size * args.seq_length * args.hidden_size])
+    self.hidden_states_size_double = torch.Size([2 * 3 * args.micro_batch_size * args.seq_length * args.hidden_size])
+    self.split8rank0 = [0,2,3,4,5,6,7]
+    self.split8rank1 = [1,2,3,4,5,6,7]
+    self.rank = get_split_model_parallel_rank()
+    self.split8concatbuffer0 = torch.empty((3 * args.micro_batch_size * args.seq_length * args.hidden_size), dtype=torch.float16, device=f"cuda:{self.rank}")
+    self.split8concatbuffer1 = torch.empty((3 * args.micro_batch_size * args.seq_length * args.hidden_size), dtype=torch.float16, device=f"cuda:{self.rank}")
+    self.waiting_bucket_name = None
+    self.seq_length = args.seq_length
+    self.hidden_size = args.hidden_size
+    self.micro_batch_size = args.micro_batch_size
+    self.split8concatbuffer  = torch.empty((3, args.seq_length, 2 * args.micro_batch_size, args.hidden_size), dtype=torch.float16, device=f"cuda:{self.rank}")
+    src_rank = get_split_model_parallel_forward_ranks()
+    self.split8 = True if len(src_rank) == 2 else False
 
   def implicit_set_tensor(self, tensor_name, tensor_prototype, copy_count=None):
     if not self.child_fully_initialized and not get_doing_recomputation():
@@ -190,7 +217,7 @@ class ActivationAgent:
 
   def add_tensor_buffer_like(self, tensor_name, tensor_prototype, copy_count=None):
     if copy_count == None:
-      copy_count = 2 if get_split_model_parallel_rank()==0 else 1
+      copy_count = 2 if self.rank in get_split_model_parallel_forward_ranks() else 1
     self.copy_count = copy_count
     if not isinstance(tensor_prototype, dict):
       tensor_prototype_dict = {None: tensor_prototype}
@@ -309,7 +336,7 @@ class ActivationAgent:
         ret_inner = inner_function(tensor_id_inner, *tuple(args_inner))
         do_log(get_split_model_parallel_rank(), "succeeded doing {} to {}.".format(inner_function.__name__, tensor_id_inner))
         ret[label] = ret_inner
-
+        
         if do_schedule_post == True:
           self.schedule_next_activation_sendrecv()
     return ret
@@ -321,7 +348,15 @@ class ActivationAgent:
     #@audit-print
     set_allow_store_mid_tensor(True)
     store_mid_tensor("set_tensor", tensor_value, data_category="agent")
+    if self.rank == 0:
+      shapes = None
+      dtypes = None
+      if getattr(tensor_value, "shape"):
+        shapes = tensor_value.shape
+      if getattr(tensor_value, "dtype"):
+        dtypes = tensor_value.dtype
 
+      print(f"set tensor inner: id:{tensor_id},val:type:{dtypes},shape:{shapes}")
     buffer_item = self.id2obj_dict[tensor_id]
     empty_buffer_slot_index = self.get_empty_buffer_slot(buffer_item)
     buffer_item["buffer"][empty_buffer_slot_index].copy_(tensor_value)
@@ -408,7 +443,7 @@ class ActivationAgent:
     self.next_scheduled_activation = (self.bucket_major_version_max, 0)
     self.waiting_req_list = []
     self.waiting_req_ids = []
-    if get_split_model_parallel_rank() == 0:
+    if self.rank in get_split_model_parallel_forward_ranks():
       self.activation_in_stock = 0
     else:
       self.activation_in_stock = -1
@@ -428,14 +463,17 @@ class ActivationAgent:
     for recver, stop recving after next recving element 0.
     """
     self.finalize_batch = True
-    if get_split_model_parallel_rank() == 0:
+    if self.rank in get_split_model_parallel_forward_ranks():
       while True:
         ret = self.schedule_next_activation_sendrecv()
         if ret == "last_call":
           break
 
   def schedule_next_activation_sendrecv(self):
-    loop = 8
+    if self.split8:
+      loop = 11
+    else:
+      loop = 8
     global _WARMUP_ACTIVATION_AGENT
     if _WARMUP_ACTIVATION_AGENT:
       return
@@ -469,9 +507,25 @@ class ActivationAgent:
       return None
     
   def wait_last_schedule(self):
+
     #@audit-ok
     for req in self.waiting_req_list:
       req.wait()
+
+    # for split8 concat
+    src_rank = get_split_model_parallel_forward_ranks()
+    is_split_8 = True if len(src_rank) == 2 else False
+    if is_split_8:
+      if self.rank not in get_split_model_parallel_forward_ranks():
+        if self.waiting_bucket_name is not None:
+          buffer0 = self.split8concatbuffer0.view(3, self.seq_length, self.micro_batch_size, self.hidden_size)
+          buffer1 = self.split8concatbuffer1.view(3, self.seq_length, self.micro_batch_size, self.hidden_size)
+          self.split8concatbuffer[:,:,:self.micro_batch_size,:] = buffer0
+          self.split8concatbuffer[:,:,self.micro_batch_size:,:] = buffer1
+          flattened = self.split8concatbuffer.view(-1)
+          full_tensor_dict = get_global_memory_buffer().get_full_tensor_in_bucket(self.waiting_bucket_name)
+          full_tensor_dict[torch.float16].copy_(flattened)
+          self.waiting_bucket_name = None
 
     for req_id in self.waiting_req_ids:
       buffer_item = self.id2obj_dict[req_id]
@@ -480,7 +534,7 @@ class ActivationAgent:
       #@audit-print
       set_allow_store_mid_tensor(True)
 
-      if get_split_model_parallel_rank() == 0:
+      if self.rank in get_split_model_parallel_forward_ranks():
         #@audit-print
         buffer_slot_index = buffer_item["occupied_range"][0]
         buffer_tensor = buffer_item["buffer"][buffer_slot_index]
@@ -491,6 +545,7 @@ class ActivationAgent:
       else:
         #@audit-print
         buffer_slot_index = buffer_item["occupied_range"][1]
+        print(f"rank:{get_split_model_parallel_rank()},index:{buffer_slot_index}")
         buffer_tensor = buffer_item["buffer"][buffer_slot_index]
         store_mid_tensor(str(buffer_tensor.dtype)+"_finished_", buffer_tensor, data_category="agent")
         buffer_item["occupied_range"][1] = (buffer_item["occupied_range"][1]+1)%copy_count
@@ -521,7 +576,7 @@ class ActivationAgent:
         scheduled_id, this_cross_bucket, this_cross_batch = self.next_send_id(scheduled_id)
         cross_bucket = cross_bucket or this_cross_bucket
         cross_batch = cross_batch or this_cross_batch
-    assert len(scheduled_id_list) == loop, "Not compatible! {} & {}".format(scheduled_id_list, loop)
+    assert len(scheduled_id_list) == loop , "Not compatible! {} & {}".format(scheduled_id_list, loop)
 
     do_log(get_split_model_parallel_rank(), "going to send/recv ids", scheduled_id_list)
     self.next_scheduled_activation = scheduled_id
@@ -530,7 +585,7 @@ class ActivationAgent:
     bucket_major_version = None
     for scheduled_id in scheduled_id_list:
       buffer_item = self.id2obj_dict[scheduled_id]
-      if get_split_model_parallel_rank() == 0:
+      if self.rank in get_split_model_parallel_forward_ranks():
         assert buffer_item["occupied_range"][0] != -1, \
           f"sending id {scheduled_id}, but found the buffer empty."
         buffer_slot_index = buffer_item["occupied_range"][0]
@@ -553,9 +608,12 @@ class ActivationAgent:
     
     #@audit-ok for each (bucket_name, dtype), there will be only one buffer_tensor, and only one req
     #@note is it possible that device can change?
-    def do_broadcast_for_bucket(bucket_buffer_tensor, dtype):
+    def do_broadcast_for_bucket(bucket_buffer_tensor, dtype, bucket_name=None):
+      if get_split_model_parallel_rank()==0 or get_split_model_parallel_rank()==1: 
+        print(f"broadcast shape rank {get_split_model_parallel_rank()}: {bucket_buffer_tensor.shape} : {bucket_buffer_tensor.dtype}",flush=True)
       bucket_buffer_device = bucket_buffer_tensor.device
-      src_rank = get_split_model_parallel_forward_rank()
+      src_rank = get_split_model_parallel_forward_ranks()
+      is_split_8 = True if len(src_rank) == 2 else False
       do_log(get_split_model_parallel_rank(), "      dtype {}".format(dtype))
       #@audit-print
       set_allow_store_mid_tensor(True)
@@ -563,12 +621,44 @@ class ActivationAgent:
       set_allow_store_mid_tensor(False)
 
       if bucket_buffer_device == torch.device("cpu"):
-        group = get_split_model_parallel_group_cpu()
+        if is_split_8:
+          group = [get_split8_rank0_broadcast_group_cpu(), None]
+        else:
+          group = get_split_model_parallel_group_cpu()
       else:
-        group = get_split_model_parallel_group()
-
-      req = torch.distributed.broadcast(bucket_buffer_tensor, src=src_rank, group=group, async_op=True)
-      self.waiting_req_list.append(req)
+        if is_split_8:
+          group = [get_split8_rank0_broadcast_group(), get_split8_rank1_broadcast_group()]
+        else:
+          group = get_split_model_parallel_group()
+      if is_split_8:
+        rank = get_split_model_parallel_rank()
+        if bucket_buffer_tensor.shape == self.hidden_states_size_double:
+          assert rank in get_split_model_parallel_backward_ranks()
+          # if rank in get_split_model_parallel_forward_ranks():
+            # req = torch.distributed.broadcast(bucket_buffer_tensor, src=src_rank[rank], group=group[rank], async_op=True)
+            # self.waiting_req_list.append(req)
+          # else:
+          req1 = torch.distributed.broadcast(self.split8concatbuffer0, src=src_rank[0], group=group[0], async_op=True)
+          req2 = torch.distributed.broadcast(self.split8concatbuffer1, src=src_rank[1], group=group[1], async_op=True)
+          self.waiting_req_list.append(req1)
+          self.waiting_req_list.append(req2)
+          assert bucket_name is not None
+          assert self.waiting_bucket_name is None
+          self.waiting_bucket_name = bucket_name
+        elif bucket_buffer_tensor.shape == self.hidden_states_size:
+          assert rank in get_split_model_parallel_forward_ranks()
+          req = torch.distributed.broadcast(bucket_buffer_tensor, src=src_rank[rank], group=group[rank], async_op=True)
+          self.waiting_req_list.append(req)
+        else:
+          if rank == 0:
+            req = torch.distributed.broadcast(bucket_buffer_tensor, src=src_rank[rank], group=group[rank], async_op=True)
+            self.waiting_req_list.append(req)
+          elif rank != 1:
+            req = torch.distributed.broadcast(bucket_buffer_tensor, src=src_rank[0], group=group[0], async_op=True)
+            self.waiting_req_list.append(req)
+      else:
+        req = torch.distributed.broadcast(bucket_buffer_tensor, src=src_rank[0], group=group, async_op=True)
+        self.waiting_req_list.append(req)
 
     bucket_name = (bucket_major_version, bucket_slot_index.item())
     do_log(get_split_model_parallel_rank(), "    that is, bucket_name {}".format(bucket_name))
@@ -580,7 +670,7 @@ class ActivationAgent:
       do_broadcast_for_bucket(full_tensor_dict[dtype], dtype)
     for dtype in full_tensor_dict:
       if dtype == torch.float16 or dtype == torch.float32 or dtype == torch.float64:
-        do_broadcast_for_bucket(full_tensor_dict[dtype], dtype)
+        do_broadcast_for_bucket(full_tensor_dict[dtype], dtype, bucket_name)
     return cross_batch
 
   def next_checkpoint_bucket(self, forward):

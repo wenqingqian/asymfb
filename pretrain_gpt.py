@@ -98,6 +98,7 @@ class ForwardStep:
         # Get the batch.
         if not _DEBUG or self.tokens == None:
             self.timers('batch-generator', log_level=2).start()
+            assert 0, f"rank:{mpu.get_split_model_parallel_rank()}"
             tokens, labels, loss_mask, attention_mask, position_ids = get_batch(
                 data_iterator)
             self.timers('batch-generator').stop()
@@ -158,12 +159,14 @@ class ForwardStep:
         return lm_output
 
     def postprocess(self, model, lm_output, is_proto=False):
+        assert lm_output is not None, "remove this assertion"
         if lm_output == None:
             assert self.lm_output_buffer != None, \
                 "post_process need at least a proto to construct an all-reduce buffer."
             lm_output = self.lm_output_buffer
         elif is_proto and self.lm_output_buffer == None:
             self.lm_output_buffer = lm_output
+        print(f"must come here111: shape:{lm_output.shape}, rank:{mpu.get_split_model_parallel_rank()}")
         post_process_func = get_attr_wrapped_model(model, "model_post_process")
         output_tensor = post_process_func(lm_output, self.labels)
         self.output_tensor = output_tensor

@@ -11,7 +11,7 @@ from megatron.core.parallel_state import (
     get_pipeline_model_parallel_group,
     get_pipeline_model_parallel_prev_rank,
     get_pipeline_model_parallel_next_rank,
-    get_split_model_parallel_forward_rank,
+    get_split_model_parallel_forward_ranks,
     get_split_model_parallel_backward_ranks,
 )
 
@@ -38,7 +38,7 @@ def _communicate_shapes(tensor_send_backward):
     if tensor_send_backward is None:
         recv_forward_op = torch.distributed.P2POp(
             torch.distributed.irecv, recv_forward_shape_tensor,
-            mpu.get_split_model_parallel_forward_rank())
+            mpu.get_split_model_parallel_forward_ranks()[0])
         ops.append(recv_forward_op)
     else:
         #? much more complicated when using split_model_parallel_size > 2
@@ -148,7 +148,7 @@ def _communicate(*, tensor_send_backward: Optional[torch.Tensor],
     else:
         recv_forward_op = torch.distributed.P2POp(
             torch.distributed.irecv, tensor_recv_forward,
-            get_split_model_parallel_forward_rank())
+            get_split_model_parallel_forward_ranks()[0])
         ops.append(recv_forward_op)
     if len(ops) > 0:
         reqs = torch.distributed.batch_isend_irecv(ops)

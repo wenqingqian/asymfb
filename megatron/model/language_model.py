@@ -33,6 +33,7 @@ def parallel_lm_logits(input_, word_embeddings_weight, parallel_output,
         assert mpu.get_tensor_model_parallel_world_size() > 1, "split_model_parallel size must be larger then 1"
         tensor_parallel.broadcast_to_tensor_model_parallel_region(input_, broadcast_on_forward=True)
         input_parallel = input_
+        print(f"must come here333: rank:{mpu.get_split_model_parallel_rank()}, input:{input_parallel.shape}")
         async_grad_allreduce = args.async_tensor_model_parallel_allreduce
     elif args.async_tensor_model_parallel_allreduce or\
             args.sequence_parallel:
@@ -515,6 +516,7 @@ class TransformerLanguageModel(MegatronModule):
                 pooling_sequence_index=0,
                 enc_hidden_states=None, output_enc_hidden=False):
 
+        assert inference_params is None
         # Retriever embedding.
         if self.retriever and self.pre_process:
             assert not self.manual_pre_process, "by zhang: I don't understand what retriever is yet. not supported."

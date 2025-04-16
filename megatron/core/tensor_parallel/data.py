@@ -6,6 +6,7 @@ from megatron.core.parallel_state import (
     get_tensor_model_parallel_group,
     get_tensor_model_parallel_rank,
     get_tensor_model_parallel_src_rank,
+    get_split_model_parallel_rank,
 )
 
 
@@ -78,6 +79,7 @@ def broadcast_data(keys, data, datatype):
                                                                           data)
 
     # Pack on rank zero.
+    print(f"come here8: sr{get_split_model_parallel_rank()}, tr{get_tensor_model_parallel_rank()}")
     if get_tensor_model_parallel_rank() == 0:
         # Check that all keys have the same data type.
         _check_data_types(keys, data, datatype)
@@ -88,7 +90,7 @@ def broadcast_data(keys, data, datatype):
         flatten_data = torch.empty(total_numel,
                                    device=torch.cuda.current_device(),
                                    dtype=datatype)
-
+    print(f"come here3:sr{get_split_model_parallel_rank()},srcrank{get_tensor_model_parallel_src_rank()}, {torch.distributed.get_rank(group=get_tensor_model_parallel_group())}")
     # Broadcast
     torch.distributed.broadcast(flatten_data, get_tensor_model_parallel_src_rank(),
                                 group=get_tensor_model_parallel_group())

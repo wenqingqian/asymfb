@@ -12,8 +12,8 @@ def init_log(rank):
     # only for wqq
     return
   if rank == 0:
-    dir_name_0 = "/work/home/xdb4_guanli1/wenqingqian/ifspark_from_nv/data/log/log"
-    dir_name_1 = "/work/home/xdb4_guanli1/wenqingqian/ifspark_from_nv/data/log/stat"
+    dir_name_0 = "/workspace/data/log/log"
+    dir_name_1 = "/workspace/data/log/stat"
     if not os.path.exists(dir_name_0):
       os.mkdir(dir_name_0)
     if not os.path.exists(dir_name_1):
@@ -28,7 +28,7 @@ def do_log(rank, tag, info="", category="log"):
   if rank == None:
     rank = torch.distributed.get_rank()
     
-  dir_name = "/work/home/xdb4_guanli1/wenqingqian/ifspark_from_nv/data/log/" + category
+  dir_name = "/workspace/data/log/" + category
   file_name = dir_name + "/log_"+str(rank)+".txt"
   if os.path.exists(file_name):
     with open(file_name, "a") as log_file:

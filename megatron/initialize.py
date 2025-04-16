@@ -171,9 +171,7 @@ def _initialize_distributed():
             else:
                 args.local_rank = device
             torch.cuda.set_device(device)
-    # Call the init process
-    if args.split_model_parallel_size != 1:
-        init_agents()
+
     torch.distributed.init_process_group(
         backend=args.distributed_backend,
         world_size=args.world_size, rank=args.rank,
@@ -197,6 +195,13 @@ def _initialize_distributed():
                       f'{mpu.get_tensor_model_parallel_world_size()}')
                 print(f'> initialized pipeline model parallel with size '
                       f'{mpu.get_pipeline_model_parallel_world_size()}')
+    
+    # Call the init process
+    if args.split_model_parallel_size != 1:
+        init_agents()
+        #* [wqq] place here temporarily
+        if mpu.get_split_model_parallel_world_size() == 8:
+            mpu.set_micro_batch_size(args.micro_batch_size*2)
 
 
 def _init_autoresume():

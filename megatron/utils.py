@@ -184,7 +184,9 @@ def get_ltor_masks_and_position_ids(data,
     args = get_args()
     # Extract batch size and sequence length.
     micro_batch_size, seq_length = data.size()
-
+    if args.split_model_parallel_size == 8:
+        assert micro_batch_size == 2*args.micro_batch_size, \
+        f"rank:{mpu.get_split_model_parallel_rank()}, micro_batch:{micro_batch_size}, seq:{seq_length}"
     # Attention mask (lower triangular).
     if reset_attention_mask:
         att_mask_batch = micro_batch_size

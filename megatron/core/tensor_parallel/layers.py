@@ -20,6 +20,7 @@ from megatron.core.parallel_state import (
     get_tensor_model_parallel_world_size,
     get_tensor_model_parallel_group,
     get_split_model_parallel_world_size,
+    get_tensor_model_parallel_world_size_in_split,
     get_split_model_parallel_rank,
     get_global_memory_buffer,
     get_vocab_selective_split_parallel,
@@ -127,7 +128,7 @@ def _initialize_affine_weight_gpu(weight, init_method,
         with get_cuda_rng_tracker().fork():
             init_method(weight)
     else:
-        # set to be SPMirroringType.forward_split_0/1/2
+        # set to be SPMirroringType.forward_split_0/1/2/3/4/5
         set_parameter_parallel_mirroring_type(weight, tracker_id)
         assert isinstance(rng_tracker_name, list), "TRACKER_NAME is not list at rank {}, it is actually {}".format(get_split_model_parallel_rank(), rng_tracker_name)
         init_tracker_name = rng_tracker_name[tracker_id]
@@ -609,7 +610,7 @@ class ColumnParallelLinear(torch.nn.Module):
         self.gather_output = gather_output
         # Divide the weight matrix along the last dimension.
         if split_parallel_chunked:
-            world_size = get_split_model_parallel_world_size() - 1
+            world_size = get_tensor_model_parallel_world_size_in_split()
         else:
             world_size = get_tensor_model_parallel_world_size()
         self.output_size_per_partition = divide(output_size, world_size)
@@ -915,6 +916,7 @@ class RowParallelLinear(torch.nn.Module):
             output_ = reduce_from_tensor_model_parallel_region(output_parallel)
         
         if not self.skip_bias_add:
+
             output = output_ + self.bias if self.bias is not None else output_
             output_bias = None
         else:
@@ -986,7 +988,7 @@ class RowChunkedLinear(torch.nn.Module):
         self.input_size = input_size
         self.output_size = output_size
         self.input_is_parallel = input_is_parallel
-        self.chunk_num = chunk_num if chunk_num != 0 else get_split_model_parallel_world_size()-1
+        self.chunk_num = chunk_num if chunk_num != 0 else get_tensor_model_parallel_world_size_in_split()
         # Divide the weight matrix along the last dimension.
         world_size = self.chunk_num
         self.input_size_per_partition = divide(input_size, world_size)
