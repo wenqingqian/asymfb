@@ -369,7 +369,7 @@ def forward_backward_no_pipelining(*,
 
     forward_data_store = []
     input_tensor, output_tensor_grad = None, None
-    # print_rank_0(f"must come here: num_microbatch({num_microbatches})")
+
     with no_sync_func():
         for i in range(num_microbatches - 1):
             output_tensor = forward_step(forward_step_func, data_iterator,

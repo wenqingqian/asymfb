@@ -109,7 +109,6 @@ class GlobalMemoryBuffer:
             self.tamed[bucket_name] = False
         else:
             offset = self.bucket[bucket_name][dtype][0]
-            print(f"rank: {parallel_state.get_split_model_parallel_rank()}, offset: {offset}")
             # please note, use bucket_name here instead of tensor name. this is to ensure tensor uses the bucket buffer.
             tensor = self.get_tensor(tensor_shape, dtype, bucket_name, start=offset, device=device, as_param=as_param)
             

@@ -17,7 +17,7 @@ def build_pretraining_data_loader(dataset, consumed_samples):
     if dataset is None:
         return None
     args = get_args()
-    print(f"come here2: rank:{mpu.get_split_model_parallel_rank()},batch:{mpu.get_micro_batch_size(args.micro_batch_size)}")
+
     # Megatron sampler
     if args.dataloader_type == 'single':
         batch_sampler = MegatronPretrainingSampler(

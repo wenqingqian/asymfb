@@ -1738,31 +1738,6 @@ class ParallelTransformer(MegatronModule):
                 encoder_output=None, enc_dec_attn_mask=None,
                 inference_params=None, rotary_pos_emb=None):
 
-        if isinstance(attention_mask, torch.Tensor):
-            print(f"must1: attnmask: {attention_mask.shape}")
-        elif attention_mask == None:
-            print(f"must1: attnmask: None:{type(attention_mask)}")
-        else:
-            print(f"must1: attnmask: {type(attention_mask)}")
-        if isinstance(encoder_output, torch.Tensor):
-            print(f"must1: encoderoutput: {encoder_output.shape}")
-        elif encoder_output == None:
-            print(f"must1: encoderoutput: None:{type(encoder_output)}")
-        else:
-            print(f"must1: encoderoutput: {type(encoder_output)}")
-        if isinstance(enc_dec_attn_mask, torch.Tensor):
-            print(f"must1: enc_dec_attn_mask: {enc_dec_attn_mask.shape}")
-        elif enc_dec_attn_mask == None:
-            print(f"must1: enc_dec_attn_mask: None:{type(enc_dec_attn_mask)}")
-        else:
-            print(f"must1: enc_dec_attn_mask: {type(enc_dec_attn_mask)}")
-        if isinstance(rotary_pos_emb, torch.Tensor):
-            print(f"must1: rotary_pos_emb: {rotary_pos_emb.shape}")
-        elif rotary_pos_emb == None:
-            print(f"must1: rotary_pos_emb: None:{type(rotary_pos_emb)}")
-        else:
-            print(f"must1: rotary_pos_emb: {type(rotary_pos_emb)}")
-
         assert inference_params is None
         # hidden_states: [s, b, h]
         #@audit-print

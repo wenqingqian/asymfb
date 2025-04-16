@@ -1052,7 +1052,6 @@ def build_train_valid_test_data_loaders(
 
     # Data loader only on rank 0 of each model parallel group.
     if mpu.get_tensor_model_parallel_rank() == 0:
-        print(f"come here5: rank:{mpu.get_split_model_parallel_rank()}, vocab:{mpu.get_vocab_selective_split_parallel()}")
         # Number of train/valid/test samples.
         if args.train_samples:
             train_samples = args.train_samples

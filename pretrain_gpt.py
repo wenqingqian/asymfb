@@ -166,7 +166,6 @@ class ForwardStep:
             lm_output = self.lm_output_buffer
         elif is_proto and self.lm_output_buffer == None:
             self.lm_output_buffer = lm_output
-        print(f"must come here111: shape:{lm_output.shape}, rank:{mpu.get_split_model_parallel_rank()}")
         post_process_func = get_attr_wrapped_model(model, "model_post_process")
         output_tensor = post_process_func(lm_output, self.labels)
         self.output_tensor = output_tensor

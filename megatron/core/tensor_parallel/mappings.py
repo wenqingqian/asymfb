@@ -159,7 +159,6 @@ class _ReduceFromModelParallelRegion(torch.autograd.Function):
             if not get_doing_recomputation():
                 # if is really doing forward, do _reduce, and set value to activation agent
                 result = _reduce(input_)
-                print(f"reduce here:{get_split_model_parallel_rank()}")
                 activation_agent.implicit_set_tensor("reduce", result)
             else:
                 # if is doing recomputation, don't do _reduce. Instead, directly get result from activation agent
@@ -186,7 +185,6 @@ class _MimicReduceFromModelParallelRegion(torch.autograd.Function):
             if not get_doing_recomputation():
                 # if is really doing forward, do _reduce, and set value to activation agent
                 result = input_
-                print(f"mimicreduce here:{get_split_model_parallel_rank()}")
                 activation_agent.implicit_set_tensor("reduce", result)
             else:
                 # if is doing recomputation, don't do _reduce. Instead, directly get result from activation agent
@@ -214,8 +212,7 @@ class _BroadcastToModelParallelRegion(torch.autograd.Function):
             if not is_rank_lm_output_master():
                 with torch.no_grad():
                     input_.zero_()
-        if split_size == 8:
-            output1 = _reduce()
+
         output = _reduce(input_)
         return output
 

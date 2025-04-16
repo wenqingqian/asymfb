@@ -780,7 +780,6 @@ def forward_backward_split_selective(*,
                     main_output = torch.concat([main_output, buffer_zero] if split_rank == 0 else [buffer_zero, main_output], dim=1)
                 main_output.detach()
                 main_output.requires_grad = True
-        print(f"must come here222: rank:{split_rank}, main_output:{main_output.shape}")
         if k == 0:
             #@note this may not be the best place to start this. the broadcast caused here may interfere the broadcast of backward of preprocess. can be started earlier, but need to tell activation agent.
             set_activationagent_warmup(False)

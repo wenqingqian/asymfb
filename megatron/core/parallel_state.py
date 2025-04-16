@@ -692,10 +692,10 @@ def is_rank_lm_output_master(backward=False):
     if _SPLIT_MODEL_PARALLEL_WARMUP or backward:
         return is_rank_split_parallel_backward_0()
     else:
-        return is_rank_split_parallel_forward()
+        return is_rank_split_parallel_forward_0()
 
 
-def is_rank_split_parallel_forward():
+def is_rank_split_parallel_forward_0():
     rank = torch.distributed.get_rank()
     split_forward_rank = get_split_model_parallel_forward_ranks()[0]
     return rank == split_forward_rank
@@ -1046,14 +1046,23 @@ def get_split_backward_ranks():
     assert _SPLIT_BACKWARD_RANKS is not None
     return _SPLIT_BACKWARD_RANKS
 
+def is_rank_in_split_forward_ranks():
+    rank = get_split_model_parallel_rank()
+    if rank in get_split_forward_ranks():
+        return True
+    return False
+
+def is_rank_in_split_backward_ranks():
+    rank = get_split_model_parallel_rank()
+    if rank in get_split_backward_ranks():
+        return True
+    return False
+
 def get_micro_batch_size(batch=None):
     if _SPLIT_MICRO_BATCH_SIZE is None:
         assert batch is not None
-        print(f"come here: rank:{get_split_model_parallel_rank()}, batch:{_SPLIT_MICRO_BATCH_SIZE}")
         assert get_split_model_parallel_world_size() == 4
-
         return batch
-    print(f"come here: rank:{get_split_model_parallel_rank()}, batch:{_SPLIT_MICRO_BATCH_SIZE}")
     return _SPLIT_MICRO_BATCH_SIZE
 
 def set_micro_batch_size(batch):
