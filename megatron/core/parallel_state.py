@@ -692,7 +692,7 @@ def is_rank_lm_output_master(backward=False):
     if _SPLIT_MODEL_PARALLEL_WARMUP or backward:
         return is_rank_split_parallel_backward_0()
     else:
-        return is_rank_split_parallel_forward_0()
+        return is_rank_in_split_forward_ranks()
 
 
 def is_rank_split_parallel_forward_0():

@@ -79,7 +79,7 @@ Third, do backward preprocess, do forward postprocess.
 
 More details, 1. for backward main, its parameter, `output_tensor`, which will be used at `torch.autograd.backward`, is what we note at step 1; 2. after each preprocessing, all GPUs will get the result of preprocess named `preprocess_output` which also serves the input of transformer, in backward device, we will store the latest `preprocess_output` for next backward main as parameter `input_tensor` so we can access the gradient of forward main input, but we will not update `output_tensor`.
 
-Timeline:
+Timeline:****
 ![Timeline](./doc/timeline.png)
 
 # Idea

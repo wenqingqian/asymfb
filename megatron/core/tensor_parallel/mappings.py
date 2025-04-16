@@ -206,7 +206,7 @@ class _BroadcastToModelParallelRegion(torch.autograd.Function):
         return _reduce(input_)
 
     @staticmethod
-    def forward(ctx, input_, broadcast_on_forward=True, split_size=4):
+    def forward(ctx, input_, broadcast_on_forward=True):
         ctx.broadcast_on_forward = broadcast_on_forward
         if broadcast_on_forward:
             if not is_rank_lm_output_master():
