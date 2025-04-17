@@ -172,7 +172,7 @@ class ActivationAgent:
     self.split8rank1 = [1,2,3,4,5,6,7]
     self.waiting_bucket_name = None
     self.split8 = get_split_model_parallel_world_size() == 8
-    self.split8buffer = get_buffer_for_split8()
+    self.split8buffer = get_buffer_for_split8(self.split8)
 
   def implicit_set_tensor(self, tensor_name, tensor_prototype, copy_count=None):
     if not self.child_fully_initialized and not get_doing_recomputation():
@@ -725,7 +725,8 @@ def init_agents(init_only=False):
   global _WEIGHT_AGENT
   _WEIGHT_AGENT = WeightAgent()
 
-def get_buffer_for_split8():
+def get_buffer_for_split8(split8=False):
+  if not split8: return None
   assert _BUFFER_FOR_SPLIT8 is not None
   return _BUFFER_FOR_SPLIT8
 
