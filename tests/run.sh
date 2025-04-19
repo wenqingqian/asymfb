@@ -31,4 +31,6 @@ elif [ "$1" = "broadcast" ]; then
     # Test broadcast implementation
     echo "Testing broadcast implementation..."
     torchrun $DISTRIBUTED_ARGS broadcast.py &> "$(pwd)/output_wqq.bc.log"
+else
+    torchrun $DISTRIBUTED_ARGS test.py
 fi

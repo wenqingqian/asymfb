@@ -9,6 +9,8 @@ fi
 base=$(pwd)
 LOG_PATH="$base/data/output/"
 mkdir -p "$LOG_PATH"
+rm ./data/pt/*
+
 
 
 if [ "$1" = "tp4" ]; then
@@ -133,7 +135,7 @@ DISTRIBUTED_ARGS="
 
 TRAINING_ARGS="
     --lr 0.00015 \
-    --train-iters 5 \
+    --train-iters 1 \
     --lr-decay-iters 320000 \
     --lr-decay-style cosine \
     --min-lr 1.0e-5 \

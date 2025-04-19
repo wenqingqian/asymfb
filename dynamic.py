@@ -294,7 +294,6 @@ class TransposeProfiler:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Transpose Profiler Configuration")
 
-    # 添加参数
     parser.add_argument("--batch", "-b", type=int, required=True, help="Batch size")
     parser.add_argument("--seq_len", "-s", type=int, required=True, help="Sequence length")
     parser.add_argument("--hidden_size", "-d", type=int, required=True, help="Hidden size")
@@ -302,7 +301,6 @@ if __name__ == "__main__":
     parser.add_argument("--test_only", "-to", action="store_true", help="print test info")
     parser.add_argument("--print_all", "-pa", action="store_true", help="print all info")
 
-    # 解析参数
     args = parser.parse_args()
 
     t = TransposeProfiler(args.test_only, args.print_all, 

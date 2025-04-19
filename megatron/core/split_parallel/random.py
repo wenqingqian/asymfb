@@ -21,6 +21,8 @@ from megatron.core.parallel_state import (
     get_split_model_parallel_forward_ranks,
     get_micro_batch_size,
     is_rank_split_parallel_forward_0,
+    is_rank_in_split_forward_ranks,
+    is_rank_in_split_backward_ranks,
     is_rank_split_parallel_backward_0,
     get_global_memory_buffer,
 )
@@ -40,10 +42,12 @@ from .activation_agent import ActivationAgent, get_activation_agent, is_activati
 import nvtx
 
 def synchronize_rng_state(src2dst):
+    #TODO [wqq] use batch send recv ?
     rank = torch.distributed.get_rank()
     group = get_split_model_parallel_group_cpu()
+    split_chunk_size = int(get_split_model_parallel_world_size() / 4)
     if src2dst == "B2F":
-        if is_rank_split_parallel_forward_0():
+        if is_rank_in_split_forward_ranks():
             src_shared = get_split_model_parallel_backward_ranks()[0]
             cpu_rng_state = torch.get_rng_state()
             torch.distributed.recv(cpu_rng_state, src=src_shared, group=group)
@@ -52,26 +56,28 @@ def synchronize_rng_state(src2dst):
             cuda_rng_state_tracker_states = get_cuda_rng_tracker().get_states()
             for name in cuda_rng_state_tracker_states:
                 buffer = cuda_rng_state_tracker_states[name]
-                src = rank + 1+int(name[-1])
+                src = split_chunk_size + int(name[-1])
                 torch.distributed.recv(buffer, src=src, group=group)
                 cuda_rng_state_tracker_states[name] = buffer
             torch.set_rng_state(cpu_rng_state)
             torch.cuda.set_rng_state(cuda_rng_state)
             get_cuda_rng_tracker().set_states(cuda_rng_state_tracker_states)
         else:
-            dst_rank = get_split_model_parallel_forward_ranks()[0]
+            dst_ranks = get_split_model_parallel_forward_ranks()
             if is_rank_split_parallel_backward_0():
                 cpu_rng_state = torch.get_rng_state()
-                torch.distributed.send(cpu_rng_state, dst=dst_rank, group=group)
                 cuda_rng_state = torch.cuda.get_rng_state()
-                torch.distributed.send(cuda_rng_state, dst=dst_rank, group=group)
+                for r in dst_ranks:
+                    torch.distributed.send(cpu_rng_state, dst=r, group=group)
+                    torch.distributed.send(cuda_rng_state, dst=r, group=group)
             cuda_rng_state_tracker_states = get_cuda_rng_tracker().get_states()
             for name in cuda_rng_state_tracker_states:
                 # only done once
-                if int(name[-1]) != rank-1:
+                if int(name[-1]) != rank - split_chunk_size:
                     continue
                 buffer = cuda_rng_state_tracker_states[name]
-                torch.distributed.send(buffer, dst=dst_rank, group=group)
+                for r in dst_ranks:
+                    torch.distributed.send(buffer, dst=r, group=group)
     else:
         cpu_rng_state = torch.get_rng_state()
         cuda_rng_state = torch.cuda.get_rng_state()
@@ -85,22 +91,34 @@ def synchronize_rng_state(src2dst):
         if is_rank_split_parallel_forward_0():
             for name in cuda_rng_state_tracker_states:
                 buffer = cuda_rng_state_tracker_states[name]
-                dst = rank + 1+int(name[-1])
+                dst = split_chunk_size + int(name[-1])
+                if split_chunk_size == 2:
+                    torch.distributed.send(buffer, dst=1, group=group)
                 torch.distributed.send(buffer, dst=dst, group=group)
+        elif is_rank_in_split_forward_ranks():
+            for name in cuda_rng_state_tracker_states:
+                buffer = cuda_rng_state_tracker_states[name]
+                torch.distributed.recv(buffer, src=src_rank, group=group)
+                cuda_rng_state_tracker_states[name] = buffer
+            get_cuda_rng_tracker().set_states(cuda_rng_state_tracker_states)
         else:
-            src_rank = get_split_model_parallel_forward_ranks()[0]
             for name in cuda_rng_state_tracker_states:
                 # only done once
-                if int(name[-1]) != rank-1:
+                if int(name[-1]) != rank - split_chunk_size:
                     continue
                 buffer = cuda_rng_state_tracker_states[name]
                 torch.distributed.recv(buffer, src=src_rank, group=group)
                 cuda_rng_state_tracker_states[name] = buffer
             get_cuda_rng_tracker().set_states(cuda_rng_state_tracker_states)
 
+
+# [wqq] debug
 def print0(msg):
     if get_split_model_parallel_rank()==0:
         print(msg,flush=True)
+
+forward_step_cnt = 0
+backward_step_cnt = 0
 
 class SplitCheckpointFunction(torch.autograd.Function):
     """This function is adapted from torch.utils.checkpoint with
@@ -119,7 +137,7 @@ class SplitCheckpointFunction(torch.autograd.Function):
         ctx.run_function = run_function
         ctx.distribute_saved_activations \
             = distribute_saved_activations
-        global one
+
         fwd_cpu_rng_state = torch.get_rng_state()
         fwd_cuda_rng_state = torch.cuda.get_rng_state()
         fwd_cuda_rng_state_tracker = get_cuda_rng_tracker().get_states()
@@ -145,8 +163,32 @@ class SplitCheckpointFunction(torch.autograd.Function):
         activation_agent.set_tensor(ctx.num_dict["fwd_cuda_rng_state_tracker"], fwd_cuda_rng_state_tracker)
         print0(f"set tensor inner assist: fwd_cuda_rng_state_tracker id{ctx.num_dict['fwd_cuda_rng_state_tracker']}, shape:{fwd_cuda_rng_state_tracker}")
 
+        if True:
+            global forward_step_cnt
+            rank = get_split_model_parallel_rank()
+            torch.save(fwd_cpu_rng_state,  f"/workspace/data/pt/forward_rng_rank{rank}_step{forward_step_cnt}_cpu_before.pt")
+            torch.save(fwd_cuda_rng_state,  f"/workspace/data/pt/forward_rng_rank{rank}_step{forward_step_cnt}_gpu_before.pt")
+            for name, r in fwd_cuda_rng_state_tracker.items():
+                torch.save(r,  f"/workspace/data/pt/forward_rng_rank{rank}_step{forward_step_cnt}_{name}_before.pt")
+
         with torch.no_grad():
             outputs = run_function(*args)
+
+        # [wqq] debug
+        if True:
+            rank = get_split_model_parallel_rank()
+            torch.save(fwd_cpu_rng_state,  f"/workspace/data/pt/forward_rng_rank{rank}_step{forward_step_cnt}_cpu_after.pt")
+            torch.save(fwd_cuda_rng_state,  f"/workspace/data/pt/forward_rng_rank{rank}_step{forward_step_cnt}_gpu_after.pt")
+            for name, r in fwd_cuda_rng_state_tracker.items():
+                torch.save(r,  f"/workspace/data/pt/forward_rng_rank{rank}_step{forward_step_cnt}_{name}_after.pt")
+
+            if get_split_model_parallel_world_size() == 8:
+                if rank == 0 or rank == 1 or rank == 2:
+                    torch.save(outputs, f"/workspace/data/pt/forward_output_rank{rank}_step{forward_step_cnt}.pt")
+            if get_split_model_parallel_world_size() == 4:
+                if rank == 0 or rank == 1:
+                    torch.save(outputs, f"/workspace/data/pt/forward_output_rank{rank}_step{forward_step_cnt}.pt")
+            forward_step_cnt+=1
 
         #@audit-print
         set_allow_store_mid_tensor(True)
@@ -241,6 +283,14 @@ class SplitCheckpointFunction(torch.autograd.Function):
         _set_cuda_rng_state(fwd_cuda_rng_state)
         get_cuda_rng_tracker().set_states(fwd_cuda_rng_state_tracker)
 
+        if True:
+            global backward_step_cnt
+            rank = get_split_model_parallel_rank()
+            torch.save(fwd_cpu_rng_state,  f"/workspace/data/pt/recompute_rng_rank{rank}_step{backward_step_cnt}_cpu_before.pt")
+            torch.save(fwd_cuda_rng_state,  f"/workspace/data/pt/recompute_rng_rank{rank}_step{backward_step_cnt}_gpu_before.pt")
+            for name, r in fwd_cuda_rng_state_tracker.items():
+                torch.save(r,  f"/workspace/data/pt/recompute_rng_rank{rank}_step{backward_step_cnt}_{name}_before.pt")
+
         # Compute the forward pass.
         for (inp, req_grad) in zip(inputs, ctx.req_grad):
             if req_grad:
@@ -251,6 +301,20 @@ class SplitCheckpointFunction(torch.autograd.Function):
                 set_doing_recomputation(True)
                 outputs = ctx.run_function(*detached_inputs)
                 set_doing_recomputation(False)
+        # [wqq] debug
+        if True:
+            rank = get_split_model_parallel_rank()
+            torch.save(fwd_cpu_rng_state,  f"/workspace/data/pt/recompute_rng_rank{rank}_step{backward_step_cnt}_cpu_after.pt")
+            torch.save(fwd_cuda_rng_state,  f"/workspace/data/pt/recompute_rng_rank{rank}_step{backward_step_cnt}_gpu_after.pt")
+            for name, r in fwd_cuda_rng_state_tracker.items():
+                torch.save(r,  f"/workspace/data/pt/recompute_rng_rank{rank}_step{backward_step_cnt}_{name}_after.pt")
+            if get_split_model_parallel_world_size() == 8:
+                if rank == 0 or rank == 1 or rank == 2:
+                    torch.save(outputs, f"/workspace/data/pt/recompute_output_rank{rank}_step{backward_step_cnt}.pt")
+            if get_split_model_parallel_world_size() == 4:
+                if rank == 0 or rank == 1:
+                    torch.save(outputs, f"/workspace/data/pt/recompute_output_rank{rank}_step{backward_step_cnt}.pt")
+            backward_step_cnt+=1
 
         # Set the states back to what it was at the start of this function.
         torch.set_rng_state(bwd_cpu_rng_state)
