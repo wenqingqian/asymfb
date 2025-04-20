@@ -172,7 +172,7 @@ def initialize_model_parallel(
     num_pipeline_model_parallel_groups: int = world_size // pipeline_model_parallel_size
     num_split_model_parallel_groups: int = world_size // split_model_parallel_size
     num_data_parallel_groups: int = world_size // data_parallel_size
-    assert num_split_model_parallel_groups == 1, "split parallel groups must be 1"
+    assert split_model_parallel_size == 1 or num_split_model_parallel_groups == 1, "split parallel groups must be 1"
 
     if virtual_pipeline_model_parallel_size is not None:
         if not pipeline_model_parallel_size > 2:
@@ -320,6 +320,7 @@ def initialize_model_parallel(
         elif rank in ranks_backward:
             _TENSOR_MODEL_PARALLEL_GROUP = group_backward
     else:
+        _SPLIT_MODEL_PARALLEL_GROUP = _TENSOR_MODEL_PARALLEL_GROUP
         assert split_model_parallel_size == 1
 
     #@audit-ok
@@ -945,6 +946,8 @@ class SPMirroringType(enum.Enum):
     split_parallel_fully_shared = 8
 
 def set_parameter_parallel_mirroring_type(param, mirroring_type=None):
+    assert mirroring_type != SPMirroringType.split_parallel_fully_shared
+    assert mirroring_type is not None
     # if not using split model parallel, bypass this.
     if isinstance(mirroring_type, int):
         param.requires_grad = False

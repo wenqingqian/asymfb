@@ -326,6 +326,29 @@ def verify_split8():
             print(f"tensor not equal at step {i}")
     print("all tests end")
 
+def verify_weight():
+
+
+    t_str = f"{PATH}weight_input_layernorm_rank?_layer@_#.pt"
+    for rank in range(8):
+        bweight = torch.load(t_str.replace('?',f"{rank}").replace('@','0').replace('#', "before"))
+        aweight = torch.load(t_str.replace('?',f"{rank}").replace('@','0').replace('#', "after_iter208")).to(bweight.device)
+        if torch.allclose(bweight, aweight, atol=0, rtol=0):
+            print(f"rank: {rank} input layernorm weight not update successfully")
+
+    t_str = f"{PATH}weight_post_attention_layernorm_rank?_layer@_#.pt"
+    for rank in range(8):
+        bweight = torch.load(t_str.replace('?',f"{rank}").replace('@','0').replace('#', "before"))
+        aweight = torch.load(t_str.replace('?',f"{rank}").replace('@','0').replace('#', "after_iter208")).to(bweight.device)
+        if torch.allclose(bweight, aweight, atol=0, rtol=0):
+            print(f"rank: {rank} post attention layernorm weight not update successfully")
+    # for rank in range(4):
+    #     for layer in range(2):
+    #         bweight = torch.load(t_str.replace('?',f"{rank}").replace('@',f"{layer}").replace('#', "before"))
+    #         aweight = torch.load(t_str.replace('?',f"{rank}").replace('@',f"{layer}").replace('#', "after")).to(bweight.device)
+    #         if torch.allclose(bweight, aweight, atol=1e-8, rtol=1e-5):
+    #             print(f"rank: {rank}, layer: {layer} weight not update successfully")
+
 import argparse
 
 if __name__ == "__main__":
@@ -338,3 +361,5 @@ if __name__ == "__main__":
         verify_split8()
     elif args.type == "split4":
         verify_split4()
+    elif args.type == "weight":
+        verify_weight()

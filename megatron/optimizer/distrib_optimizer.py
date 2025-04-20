@@ -1035,15 +1035,16 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
                         group=group
                     )
             elif mirroring_type == mpu.SPMirroringType.split_parallel_fully_shared:
-                group = split_parallel_mirror_group_list[0]
-                if mpu.get_split_model_parallel_rank() == 0:
+                split_chunk_size = int(mpu.get_split_model_parallel_world_size() / 4)
+                if mpu.is_rank_in_split_forward_ranks():
                     torch.distributed.recv(pbuf_views[data_parallel_rank],
-                                            src=global_rank+1,
-                                            group=group)
-                elif mpu.get_split_model_parallel_rank() == 1:
-                    torch.distributed.send(pbuf_views[data_parallel_rank],
-                                            dst=global_rank-1,
-                                            group=group)
+                                            src=split_chunk_size,
+                                            group=split_parallel_mirror_group_list[0])
+                elif mpu.is_rank_split_parallel_backward_0():
+                    for i in range(split_chunk_size):
+                        torch.distributed.send(pbuf_views[data_parallel_rank],
+                                                dst=i,
+                                                group=split_parallel_mirror_group_list[i])
                     
                 torch.distributed._all_gather_base(
                     pbuf,

@@ -428,7 +428,7 @@ def setup_model_and_optimizer(model_provider_func,
 
     return model, optimizer, opt_param_scheduler
 
-
+iter_ = 0
 
 def train_step(forward_step_func, data_iterator,
                model, optimizer, opt_param_scheduler):
@@ -504,6 +504,13 @@ def train_step(forward_step_func, data_iterator,
             check_name = "module.module.language_model.encoder.layers.0.self_attention.query_key_value.0.weight"
         if name == check_name:
             tensor_parallel.store_mid_tensor("value_before_optimstep", test_param, data_category="grad")
+    global iter_
+    if iter_ == 0:
+        for name, test_param in model[0].named_parameters():
+            if name == "module.module.language_model.encoder.layers.0.input_layernorm.weight":
+                torch.save(test_param, f"/workspace/data/pt/weight_input_layernorm_rank{mpu.get_split_model_parallel_rank()}_layer0_before.pt")
+            if name == "module.module.language_model.encoder.layers.0.post_attention_layernorm.weight":
+                torch.save(test_param, f"/workspace/data/pt/weight_post_attention_layernorm_rank{mpu.get_split_model_parallel_rank()}_layer0_before.pt")
 
     # Update parameters.
     timers('optimizer', log_level=1).start(barrier=args.barrier_with_L1_time)
@@ -534,14 +541,22 @@ def train_step(forward_step_func, data_iterator,
     for name, test_param in model[0].named_parameters():
         if name == "module.module.language_model.encoder.layers.0.self_attention.query_key_value.weight":
             tensor_parallel.store_mid_tensor("grad_per_step", test_param.main_grad, data_category="grad")
+
     #@audit-print
     if update_successful:
-        # optimizer.gather_model_params(args, timers)
+        optimizer.gather_model_params(args, timers)
         # print("model param update successfully!")
-        pass
     else:
+        assert 0
         pass
         # print("model param update unsuccessfully!")
+    if iter_ != 0:
+        for name, test_param in model[0].named_parameters():
+            if name == "module.module.language_model.encoder.layers.0.input_layernorm.weight":
+                torch.save(test_param, f"/workspace/data/pt/weight_input_layernorm_rank{mpu.get_split_model_parallel_rank()}_layer0_after_iter{iter_}.pt")
+            if name == "module.module.language_model.encoder.layers.0.post_attention_layernorm.weight":
+                torch.save(test_param, f"/workspace/data/pt/weight_post_attention_layernorm_rank{mpu.get_split_model_parallel_rank()}_layer0_after_iter{iter_}.pt")
+    iter_+=1
     tensor_parallel.check_mem_occupied("\tafter optimizer gather")
 
     #@audit-print

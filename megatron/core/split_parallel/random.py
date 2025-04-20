@@ -119,6 +119,7 @@ def print0(msg):
 
 forward_step_cnt = 0
 backward_step_cnt = 0
+store_rng_state = False
 
 class SplitCheckpointFunction(torch.autograd.Function):
     """This function is adapted from torch.utils.checkpoint with
@@ -163,7 +164,8 @@ class SplitCheckpointFunction(torch.autograd.Function):
         activation_agent.set_tensor(ctx.num_dict["fwd_cuda_rng_state_tracker"], fwd_cuda_rng_state_tracker)
         print0(f"set tensor inner assist: fwd_cuda_rng_state_tracker id{ctx.num_dict['fwd_cuda_rng_state_tracker']}, shape:{fwd_cuda_rng_state_tracker}")
 
-        if True:
+        global store_rng_state
+        if store_rng_state:
             global forward_step_cnt
             rank = get_split_model_parallel_rank()
             torch.save(fwd_cpu_rng_state,  f"/workspace/data/pt/forward_rng_rank{rank}_step{forward_step_cnt}_cpu_before.pt")
@@ -175,7 +177,7 @@ class SplitCheckpointFunction(torch.autograd.Function):
             outputs = run_function(*args)
 
         # [wqq] debug
-        if True:
+        if store_rng_state:
             rank = get_split_model_parallel_rank()
             torch.save(fwd_cpu_rng_state,  f"/workspace/data/pt/forward_rng_rank{rank}_step{forward_step_cnt}_cpu_after.pt")
             torch.save(fwd_cuda_rng_state,  f"/workspace/data/pt/forward_rng_rank{rank}_step{forward_step_cnt}_gpu_after.pt")
@@ -283,7 +285,8 @@ class SplitCheckpointFunction(torch.autograd.Function):
         _set_cuda_rng_state(fwd_cuda_rng_state)
         get_cuda_rng_tracker().set_states(fwd_cuda_rng_state_tracker)
 
-        if True:
+        global store_rng_state
+        if store_rng_state:
             global backward_step_cnt
             rank = get_split_model_parallel_rank()
             torch.save(fwd_cpu_rng_state,  f"/workspace/data/pt/recompute_rng_rank{rank}_step{backward_step_cnt}_cpu_before.pt")
@@ -302,7 +305,7 @@ class SplitCheckpointFunction(torch.autograd.Function):
                 outputs = ctx.run_function(*detached_inputs)
                 set_doing_recomputation(False)
         # [wqq] debug
-        if True:
+        if store_rng_state:
             rank = get_split_model_parallel_rank()
             torch.save(fwd_cpu_rng_state,  f"/workspace/data/pt/recompute_rng_rank{rank}_step{backward_step_cnt}_cpu_after.pt")
             torch.save(fwd_cuda_rng_state,  f"/workspace/data/pt/recompute_rng_rank{rank}_step{backward_step_cnt}_gpu_after.pt")
