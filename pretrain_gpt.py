@@ -98,7 +98,6 @@ class ForwardStep:
         # Get the batch.
         if not _DEBUG or self.tokens == None:
             self.timers('batch-generator', log_level=2).start()
-            assert 0, f"rank:{mpu.get_split_model_parallel_rank()}"
             tokens, labels, loss_mask, attention_mask, position_ids = get_batch(
                 data_iterator)
             self.timers('batch-generator').stop()

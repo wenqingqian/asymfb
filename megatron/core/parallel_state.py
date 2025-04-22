@@ -321,6 +321,8 @@ def initialize_model_parallel(
             _TENSOR_MODEL_PARALLEL_GROUP = group_backward
     else:
         _SPLIT_MODEL_PARALLEL_GROUP = _TENSOR_MODEL_PARALLEL_GROUP
+        # [wqq] for non split parallel algo
+        set_split_model_parallel_world_size(1)
         assert split_model_parallel_size == 1
 
     #@audit-ok
@@ -1064,7 +1066,7 @@ def is_rank_in_split_backward_ranks():
 def get_micro_batch_size(batch=None):
     if _SPLIT_MICRO_BATCH_SIZE is None:
         assert batch is not None
-        assert get_split_model_parallel_world_size() == 4
+        assert get_split_model_parallel_world_size() <= 4 
         return batch
     return _SPLIT_MICRO_BATCH_SIZE
 
