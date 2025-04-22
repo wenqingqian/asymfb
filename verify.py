@@ -3,8 +3,6 @@
 
 import torch
 
-PATH="./data/pt/"
-
 split4_forward_list = [
     "forward_output_rank1_step1.pt",
     "forward_output_rank1_step0.pt",
@@ -326,28 +324,6 @@ def verify_split8():
             print(f"tensor not equal at step {i}")
     print("all tests end")
 
-def verify_weight():
-
-
-    t_str = f"{PATH}weight_input_layernorm_rank?_layer@_#.pt"
-    for rank in range(8):
-        bweight = torch.load(t_str.replace('?',f"{rank}").replace('@','0').replace('#', "before"))
-        aweight = torch.load(t_str.replace('?',f"{rank}").replace('@','0').replace('#', "after_iter208")).to(bweight.device)
-        if torch.allclose(bweight, aweight, atol=0, rtol=0):
-            print(f"rank: {rank} input layernorm weight not update successfully")
-
-    t_str = f"{PATH}weight_post_attention_layernorm_rank?_layer@_#.pt"
-    for rank in range(8):
-        bweight = torch.load(t_str.replace('?',f"{rank}").replace('@','0').replace('#', "before"))
-        aweight = torch.load(t_str.replace('?',f"{rank}").replace('@','0').replace('#', "after_iter208")).to(bweight.device)
-        if torch.allclose(bweight, aweight, atol=0, rtol=0):
-            print(f"rank: {rank} post attention layernorm weight not update successfully")
-    # for rank in range(4):
-    #     for layer in range(2):
-    #         bweight = torch.load(t_str.replace('?',f"{rank}").replace('@',f"{layer}").replace('#', "before"))
-    #         aweight = torch.load(t_str.replace('?',f"{rank}").replace('@',f"{layer}").replace('#', "after")).to(bweight.device)
-    #         if torch.allclose(bweight, aweight, atol=1e-8, rtol=1e-5):
-    #             print(f"rank: {rank}, layer: {layer} weight not update successfully")
 
 import argparse
 
@@ -355,11 +331,20 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="verify")
 
     parser.add_argument("--type", "-t", type=str, required=True, help="split world size")
-
+    PATH="./data/pt/"
     args = parser.parse_args()
     if args.type == "split8":
         verify_split8()
+        print("deprecated function")
     elif args.type == "split4":
         verify_split4()
+        print("deprecated function")
     elif args.type == "weight":
-        verify_weight()
+        from tests.verify_weight import verify_weight
+        verify_weight(PATH)
+    elif args.type == "rng":
+        from tests.verify_rng import verify_rng
+        verify_rng(PATH)
+    elif args.type == "output":
+        from tests.verify_output import verify_output
+        verify_output(PATH)
