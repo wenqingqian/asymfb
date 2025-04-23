@@ -16,7 +16,6 @@ from megatron.core.utils import get_attr_wrapped_model, get_model_type
 from .activation_agent import ActivationAgent, set_activationagent_warmup, get_activation_agent, finalize_activationagent, get_weight_agent
 from . import p2p_communication as split_p2p_communication
 from .random import synchronize_rng_state
-from megatron.core.tensor_parallel.logging import do_log, store_grad_hook, set_allow_store_mid_tensor, store_mid_tensor
 from megatron.core.tensor_parallel.random import check_rng_state
 from megatron.core.DEBUG import set_global_model
 
@@ -406,7 +405,7 @@ def forward_step_preprocess(forward_step_func,
             output_tensor_detach.requires_grad = True
 
         forward_stage_io["preprocess"] = [None, output_tensor]
-        store_grad_hook(output_tensor, "across_stage")
+        # store_grad_hook(output_tensor, "across_stage")
     else:
         with context_manager:
             output_tensor_detach = forward_step_func.preprocess(data_iterator, model, do_vocab_embedding=False)
@@ -755,11 +754,6 @@ def forward_backward_split_selective(*,
             #*[wqq] access forward_stage_io_last["main"]
             preprocess_output_grad = backward_step_main(grad_scaler, forward_stage_io_last, main_output_grad, model_type,
                                                         timers, deallocate_pipeline_outputs)
-            #@audit-print
-            set_allow_store_mid_tensor(True)
-            for name, test_param in model.named_parameters():
-                if name == "module.module.language_model.encoder.layers.0.self_attention.query_key_value.weight":
-                    store_mid_tensor("grad_per_data", test_param.main_grad, data_category="grad")
 
             forward_step_func.update_args_for_backward(forward_stage_io["main"][0])
             main_output = torch.zeros_like(preprocess_output)
@@ -813,12 +807,6 @@ def forward_backward_split_selective(*,
     if split_rank not in split_forward_ranks:
         preprocess_output_grad = backward_step_main(grad_scaler, forward_stage_io_last, main_output_grad, model_type,
                                                     timers, deallocate_pipeline_outputs)
-        #@audit-print
-        set_allow_store_mid_tensor(True)
-        for name, test_param in model.named_parameters():
-            check_name = "module.module.language_model.encoder.layers.0.self_attention.query_key_value.weight"
-            if name == check_name:
-                store_mid_tensor("grad_per_data", test_param.main_grad, data_category="grad")
     else:
         preprocess_output_grad = torch.zeros_like(main_output_grad)
     backward_step_pre_process(grad_scaler, forward_stage_io_last, preprocess_output_grad, model_type,

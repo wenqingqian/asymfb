@@ -20,7 +20,7 @@ from megatron.model.utils import attention_mask_func, openai_gelu, erf_gelu, gat
 
 from megatron.core.tensor_parallel.random import check_rng_state, get_model_parallel_rng_tracker_name
 
-from megatron.core.tensor_parallel.logging import store_mid_tensor, lock_allow_store
+from megatron.core.tensor_parallel.logging import store_mid_tensor
 from megatron.core.split_parallel.activation_agent import get_weight_agent
 try:
     from einops import rearrange
@@ -31,6 +31,15 @@ except ImportError:
 from flash_attn.flash_attn_interface import flash_attn_varlen_func as flash_attn_unpadded_func 
 # except ImportError: 
 #     flash_attn_unpadded_func = None 
+
+from megatron.core.parallel_state import (
+    get_split_model_parallel_rank,
+)
+
+from megatron.core.tensor_parallel.random import get_cuda_rng_tracker
+from megatron.core.split_parallel.activation_agent import get_doing_recomputation
+
+attention_dropout_cnt = 0
 
 """ We use the following notation throughout this file:
      h: hidden size
@@ -238,14 +247,14 @@ class ParallelMLP(MegatronModule):
     def forward(self, hidden_states):
 
         #@audit-print
-        store_mid_tensor("mlp_layer_input", hidden_states, data_category="io", store_level=2)
+        store_mid_tensor("mlp_layer_input", hidden_states, data_category="io")
 
         # [s, b, 4hp]
         intermediate_parallel, bias_parallel = self.dense_h_to_4h(hidden_states)
 
         #@audit-print
-        store_mid_tensor("mlp_intermediate", intermediate_parallel, data_category="io", store_level=2)
-        store_mid_tensor("mlp_intermediate_bias", bias_parallel, data_category="io", store_level=2)
+        store_mid_tensor("mlp_intermediate", intermediate_parallel, data_category="io")
+        store_mid_tensor("mlp_intermediate_bias", bias_parallel, data_category="io")
 
         if self.bias_gelu_fusion:
             assert self.add_bias is True
@@ -260,8 +269,8 @@ class ParallelMLP(MegatronModule):
         output, output_bias = self.dense_4h_to_h(intermediate_parallel)
 
         #@audit-print
-        store_mid_tensor("mlp_layer_output", output, data_category="io", store_level=2)
-        store_mid_tensor("mlp_layer_output_bias", output_bias, data_category="io", store_level=2)
+        store_mid_tensor("mlp_layer_output", output, data_category="io")
+        store_mid_tensor("mlp_layer_output_bias", output_bias, data_category="io")
         return output, output_bias
 
 class SwitchMLP(MegatronModule):
@@ -406,22 +415,53 @@ class CoreAttention(MegatronModule):
         attention_probs = self.scale_mask_softmax(attention_scores,
                                                   attention_mask)
 
-        store_mid_tensor("attention_probs_before_dropout", attention_probs, data_category="io", store_level=2)
+        store_mid_tensor("attention_probs_before_dropout", attention_probs, data_category="io")
 
         # This is actually dropping out entire tokens to attend to, which might
         # seem a bit unusual, but is taken from the original Transformer paper.
+
+        global attention_dropout_cnt
         if not self.sequence_parallel:
             if tracker_id == None:
                 with tensor_parallel.get_cuda_rng_tracker().fork():
+                    cpu_rng_state = torch.get_rng_state()
+                    cuda_rng_state = torch.cuda.get_rng_state()
+                    cuda_rng_state_tracker = get_cuda_rng_tracker().get_states()
+                    rank = get_split_model_parallel_rank()
+                    prefix = "recompute" if get_doing_recomputation() else "forward"
+                    store_mid_tensor(cpu_rng_state,  f"{prefix}_rng_rank{rank}_cpu_attention_dropout_{attention_dropout_cnt}", \
+                                     data_category="rng", rank=False, cnt_by_name=False)
+                    store_mid_tensor(cuda_rng_state, f"{prefix}_rng_rank{rank}_gpu_attention_dropout_{attention_dropout_cnt}", \
+                                     data_category="rng", rank=False, cnt_by_name=False)
+                    for name, r in cuda_rng_state_tracker.items():
+                        if int(name[-1]) == rank-2:
+                            store_mid_tensor(r,  f"{prefix}_rng_rank{rank}_{name}_attention_dropout_{attention_dropout_cnt}", \
+                                             data_category="rng", rank=False, cnt_by_name=False)
+                    attention_dropout_cnt += 1
                     attention_probs = self.attention_dropout(attention_probs)
             else:
                 tracker_name = get_model_parallel_rng_tracker_name()[tracker_id]
                 with tensor_parallel.get_cuda_rng_tracker().fork(tracker_name):
+                    cpu_rng_state = torch.get_rng_state()
+                    cuda_rng_state = torch.cuda.get_rng_state()
+                    cuda_rng_state_tracker = get_cuda_rng_tracker().get_states()
+                    rank = get_split_model_parallel_rank()
+                    prefix = "recompute" if get_doing_recomputation() else "forward"
+                    store_mid_tensor(cpu_rng_state,  f"{prefix}_rng_rank{rank}_cpu_attention_dropout_{attention_dropout_cnt}_{tracker_id}", \
+                                        data_category="rng", rank=False, cnt_by_name=False)
+                    store_mid_tensor(cuda_rng_state,  f"{prefix}_rng_rank{rank}_gpu_attention_dropout_{attention_dropout_cnt}_{tracker_id}", \
+                                        data_category="rng", rank=False, cnt_by_name=False)
+                    for name, r in cuda_rng_state_tracker.items():
+                        if int(name[-1]) == tracker_id:
+                            store_mid_tensor(r,  f"{prefix}_rng_rank{rank}_{name}_attention_dropout_{attention_dropout_cnt}", \
+                                                data_category="rng", rank=False, cnt_by_name=False)
+                    if tracker_id == 5:
+                        attention_dropout_cnt += 1
                     attention_probs = self.attention_dropout(attention_probs)
         else:
             attention_probs = self.attention_dropout(attention_probs)
 
-        store_mid_tensor("attention_probs_after_dropout", attention_probs, data_category="io", store_level=2)
+        store_mid_tensor("attention_probs_after_dropout", attention_probs, data_category="io")
 
         # =========================
         # Context layer. [sq, b, hp]
@@ -969,9 +1009,6 @@ class ParallelAttention(MegatronModule):
         # Query, Key, and Value
         # =====================
 
-        #@audit-print
-        # store_mid_tensor("layer_input", hidden_states, data_category="io", store_level=2)
-
         if self.attention_type == AttnType.self_attn:
             # Attention heads [sq, b, h] --> [sq, b, (np * 3 * hn)]
             mixed_x_layer, _ = self.query_key_value(hidden_states)
@@ -984,9 +1021,6 @@ class ParallelAttention(MegatronModule):
             query_layer = query_layer.view(new_tensor_shape)
             key_layer = key_layer.view(new_tensor_shape)
             value_layer = value_layer.view(new_tensor_shape)
-            
-            #@audit-print
-            # store_mid_tensor("mixed_x_layer", mixed_x_layer, data_category="io", store_level=2)
 
         else:
             # Attention heads [sk, b, h] --> [sk, b, (np * 2 * hn)]
@@ -1020,9 +1054,6 @@ class ParallelAttention(MegatronModule):
                 rotary_pos_emb = rotary_pos_emb
             else:
                 rotary_pos_emb = ((rotary_pos_emb,) * 2)
-
-        #@audit-print
-        # store_mid_tensor("rotary_pos_emb", rotary_pos_emb, data_category="io", store_level=2)
 
         if inference_params:
             batch_start = inference_params.batch_size_offset
@@ -1078,10 +1109,10 @@ class ParallelAttention(MegatronModule):
             # value_layer = apply_rotary_pos_emb(value_layer, k_pos_emb)
 
         #@audit-print
-        store_mid_tensor("query", query_layer, data_category="io", store_level=2)
-        store_mid_tensor("key", key_layer, data_category="io", store_level=2)
-        store_mid_tensor("value", value_layer, data_category="io", store_level=2)
-        store_mid_tensor("attention_mask", attention_mask, data_category="io", store_level=2)
+        store_mid_tensor("query", query_layer, data_category="io")
+        store_mid_tensor("key", key_layer, data_category="io")
+        store_mid_tensor("value", value_layer, data_category="io")
+        store_mid_tensor("attention_mask", attention_mask, data_category="io")
 
         if not self.use_flash_attn:
             if self.checkpoint_core_attention:
@@ -1101,15 +1132,15 @@ class ParallelAttention(MegatronModule):
             context_layer = rearrange(context_layer, 'b s h d -> s b (h d)').contiguous()
 
         #@audit-print
-        store_mid_tensor("context_layer", context_layer, data_category="io", store_level=2)
+        store_mid_tensor("context_layer", context_layer, data_category="io")
         # =================
         # Output. [sq, b, h]
         # =================
 
         output, bias = self.dense(context_layer)
         #@audit-print
-        store_mid_tensor("layer_output", output, data_category="io", store_level=2)
-        store_mid_tensor("layer_bias", bias, data_category="io", store_level=2)
+        store_mid_tensor("layer_output", output, data_category="io")
+        store_mid_tensor("layer_bias", bias, data_category="io")
 
         return output, bias
 
@@ -1255,9 +1286,14 @@ class ParallelTransformerLayer(MegatronModule):
                 inference_params=None, rotary_pos_emb=None):
         # hidden_states: [s, b, h]
 
+        prefix = "recompute" if get_doing_recomputation() else "forward"
+        store_mid_tensor(hidden_states, f"{prefix}_transformer_layer_entry_hidden_state", data_category="output")
+
         # Layer norm at the beginning of the transformer layer.
         layernorm_output = self.input_layernorm(hidden_states)
         # Self attention.
+
+        store_mid_tensor(hidden_states, f"{prefix}_transformer_layer_input_layernorm", data_category="output")
 
         assert inference_params is None
 
@@ -1267,6 +1303,19 @@ class ParallelTransformerLayer(MegatronModule):
                 attention_mask,
                 inference_params=inference_params,
                 rotary_pos_emb=rotary_pos_emb)
+        
+        store_mid_tensor(hidden_states, f"{prefix}_transformer_layer_attention_output", data_category="output")
+        store_mid_tensor(hidden_states, f"{prefix}_transformer_layer_attention_bias", data_category="output")
+
+        cpu_rng_state = torch.get_rng_state()
+        cuda_rng_state = torch.cuda.get_rng_state()
+        cuda_rng_state_tracker = get_cuda_rng_tracker().get_states()
+        rank = get_split_model_parallel_rank()
+        prefix = "recompute" if get_doing_recomputation() else "forward"
+        store_mid_tensor(cpu_rng_state,  f"{prefix}_rng_cpu_bias_dropout", data_category="rng")
+        store_mid_tensor(cuda_rng_state, f"{prefix}_rng_gpu_bias_dropout", data_category="rng")
+        for name, r in cuda_rng_state_tracker.items():
+            store_mid_tensor(r,  f"{prefix}_rng_{name}_bias_dropout", data_category="rng")
 
 
         # Residual connection.
@@ -1334,8 +1383,8 @@ class ParallelTransformerLayer(MegatronModule):
         mlp_output, mlp_bias = self.mlp(layernorm_output)
 
         #@audit-print
-        store_mid_tensor("mlp_layer_output_higher", mlp_output, data_category="io", store_level=2)
-        store_mid_tensor("mlp_layer_output_bias_higher", mlp_bias, data_category="io", store_level=2)
+        store_mid_tensor("mlp_layer_output_higher", mlp_output, data_category="io")
+        store_mid_tensor("mlp_layer_output_bias_higher", mlp_bias, data_category="io")
 
         # Second residual connection.
         if self.apply_residual_connection_post_layernorm:
@@ -1372,12 +1421,12 @@ class ParallelTransformerLayer(MegatronModule):
             output = residual + self.drop_path(out)
 
         #@audit-print
-        store_mid_tensor("before_final_layernorm", output, data_category="io", store_level=2)
+        store_mid_tensor("before_final_layernorm", output, data_category="io")
 
         if self.fuse_final_layernorm:
             output = self.final_layernorm(output)
 
-        store_mid_tensor("after_final_layernorm", output, data_category="io", store_level=2)
+        store_mid_tensor("after_final_layernorm", output, data_category="io")
 
         return output
 
@@ -1668,8 +1717,6 @@ class ParallelTransformer(MegatronModule):
             # A method to further reduce memory usage reducing checkpoints.
             l = 0
             while l < self.num_layers:
-                if l == 3:
-                    lock_allow_store(True, 3)
                 if self.transformer_impl == 'transformer_engine':
                     hidden_states = transformer_engine.pytorch.distributed.checkpoint(
                         custom(l, l + self.recompute_num_layers, is_transformer_engine=True),
@@ -1684,9 +1731,6 @@ class ParallelTransformer(MegatronModule):
                         self.distribute_saved_activations,
                         hidden_states, attention_mask, encoder_output,
                         enc_dec_attn_mask, None, rotary_pos_emb)
-
-                if l == 3:
-                    lock_allow_store(False, 0)
 
                 l += self.recompute_num_layers
 
@@ -1830,7 +1874,7 @@ class ParallelTransformer(MegatronModule):
             hidden_states = self.final_layernorm(hidden_states)
 
         #@audit-print
-        store_mid_tensor("after_final_layernorm_higher", hidden_states, data_category="io", store_level=2)
+        store_mid_tensor("after_final_layernorm_higher", hidden_states, data_category="io")
 
         #@audit-print
         tensor_parallel.check_rng_state("end_of_transformer")

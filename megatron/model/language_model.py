@@ -238,14 +238,14 @@ class Embedding(MegatronModule):
         # Embeddings.
         words_embeddings = self.word_embeddings(input_ids)
 
-        tensor_parallel.store_grad_hook(words_embeddings, "embedding_grad_word_only")
+        # tensor_parallel.store_grad_hook(words_embeddings, "embedding_grad_word_only")
         if self.add_position_embedding:
             position_embeddings = self.position_embeddings(position_ids)
             embeddings = words_embeddings + position_embeddings
         else:
             embeddings = words_embeddings
 
-        tensor_parallel.store_grad_hook(embeddings, "embedding_grad_with_position")
+        # tensor_parallel.store_grad_hook(embeddings, "embedding_grad_with_position")
         if tokentype_ids is not None:
             assert self.tokentype_embeddings is not None
             embeddings = embeddings + self.tokentype_embeddings(tokentype_ids)
@@ -255,7 +255,7 @@ class Embedding(MegatronModule):
         # Data format change to avoid explicit tranposes : [b s h] --> [s b h].
         embeddings = embeddings.transpose(0, 1).contiguous()
 
-        tensor_parallel.store_grad_hook(embeddings, "embedding_grad_before_dropout")
+        # tensor_parallel.store_grad_hook(embeddings, "embedding_grad_before_dropout")
         # If the input flag for fp32 residual connection is set, convert for float.
         if self.fp32_residual_connection:
             embeddings = embeddings.float()
@@ -267,7 +267,7 @@ class Embedding(MegatronModule):
                 embeddings = self.embedding_dropout(embeddings)
         else:
             embeddings = self.embedding_dropout(embeddings)
-        tensor_parallel.store_grad_hook(embeddings, "embedding_grad_after_dropout")
+        # tensor_parallel.store_grad_hook(embeddings, "embedding_grad_after_dropout")
 
         return embeddings
 

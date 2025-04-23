@@ -487,16 +487,7 @@ def train_step(forward_step_func, data_iterator,
                                        (torchDDP, LocalDDP, Float16Module))
         unwrapped_model.cancel_gradients_last_layer(args.curr_iteration)
 
-    #@audit-print check all `tensor_parallel.` like sentences.
-    tensor_parallel.set_allow_store_mid_tensor(True)
-    for name, param in model[0].named_parameters():
-        # if "embedding" in name:
-        # tensor_parallel.store_mid_tensor(name+"_grad", param.main_grad)
-        pass
-    tensor_parallel.set_allow_store_mid_tensor(False)
-
     #@audit-print
-    tensor_parallel.set_allow_store_mid_tensor(True)
     for name, test_param in model[0].named_parameters():
         if mpu.get_split_model_parallel_rank() != 0:
             check_name = "module.module.language_model.encoder.layers.0.self_attention.query_key_value.weight"
@@ -504,13 +495,14 @@ def train_step(forward_step_func, data_iterator,
             check_name = "module.module.language_model.encoder.layers.0.self_attention.query_key_value.0.weight"
         if name == check_name:
             tensor_parallel.store_mid_tensor("value_before_optimstep", test_param, data_category="grad")
+
     global iter_
     if iter_ == 0:
         for name, test_param in model[0].named_parameters():
             if name == "module.module.language_model.encoder.layers.0.input_layernorm.weight":
-                torch.save(test_param, f"/workspace/data/pt/weight_input_layernorm_rank{mpu.get_split_model_parallel_rank()}_layer0_before.pt")
+                tensor_parallel.store_mid_tensor(test_param, "weight_input_layernorm_layer0_before", data_category="layernorm_weight")
             if name == "module.module.language_model.encoder.layers.0.post_attention_layernorm.weight":
-                torch.save(test_param, f"/workspace/data/pt/weight_post_attention_layernorm_rank{mpu.get_split_model_parallel_rank()}_layer0_before.pt")
+                tensor_parallel.store_mid_tensor(test_param, "weight_post_attention_layernorm_layer0_before", data_category="layernorm_weight")
 
     # Update parameters.
     timers('optimizer', log_level=1).start(barrier=args.barrier_with_L1_time)
@@ -519,7 +511,6 @@ def train_step(forward_step_func, data_iterator,
     tensor_parallel.check_mem_occupied("\tafter optimizer step")
 
     #@audit-print
-    tensor_parallel.set_allow_store_mid_tensor(True)
     for name, test_param in model[0].named_parameters():
         if mpu.get_split_model_parallel_rank() != 0:
             check_name = "module.module.language_model.encoder.layers.0.self_attention.query_key_value.weight"
@@ -528,16 +519,8 @@ def train_step(forward_step_func, data_iterator,
         if name == check_name:
             tensor_parallel.store_mid_tensor("value_after_optimstep", test_param, data_category="grad")
 
-    #@audit-print
-    tensor_parallel.set_allow_store_mid_tensor(True)
-    for name, param in model[0].named_parameters():
-        # if "embedding" in name:
-        tensor_parallel.store_mid_tensor(name+"_before_gather", param)
-    tensor_parallel.set_allow_store_mid_tensor(False)
-
     # Gather params.
     #@audit-print
-    tensor_parallel.set_allow_store_mid_tensor(True)
     for name, test_param in model[0].named_parameters():
         if name == "module.module.language_model.encoder.layers.0.self_attention.query_key_value.weight":
             tensor_parallel.store_mid_tensor("grad_per_step", test_param.main_grad, data_category="grad")
@@ -553,18 +536,11 @@ def train_step(forward_step_func, data_iterator,
     if iter_ != 0:
         for name, test_param in model[0].named_parameters():
             if name == "module.module.language_model.encoder.layers.0.input_layernorm.weight":
-                torch.save(test_param, f"/workspace/data/pt/weight_input_layernorm_rank{mpu.get_split_model_parallel_rank()}_layer0_after_iter{iter_}.pt")
+                tensor_parallel.store_mid_tensor(test_param, f"weight_input_layernorm_layer0_after_iter{iter_}")
             if name == "module.module.language_model.encoder.layers.0.post_attention_layernorm.weight":
-                torch.save(test_param, f"/workspace/data/pt/weight_post_attention_layernorm_rank{mpu.get_split_model_parallel_rank()}_layer0_after_iter{iter_}.pt")
+                tensor_parallel.store_mid_tensor(test_param, f"weight_post_attention_layernorm_layer0_after_iter{iter_}")
     iter_+=1
     tensor_parallel.check_mem_occupied("\tafter optimizer gather")
-
-    #@audit-print
-    tensor_parallel.set_allow_store_mid_tensor(True)
-    for name, param in model[0].named_parameters():
-        # if "embedding" in name:
-        tensor_parallel.store_mid_tensor(name+"_after_gather", param)
-    tensor_parallel.set_allow_store_mid_tensor(False)
 
     # Vision momentum.
     if args.vision_pretraining and args.vision_pretraining_type == "dino":
@@ -599,7 +575,6 @@ def train_step(forward_step_func, data_iterator,
         return loss_reduced, skipped_iter, grad_norm, num_zeros_in_grad
 
     #@audit-print
-    tensor_parallel.set_allow_store_mid_tensor(True)
     for name, test_param in model[0].named_parameters():
         if mpu.get_split_model_parallel_rank() != 0:
             check_name = "module.module.language_model.encoder.layers.0.self_attention.query_key_value.weight"

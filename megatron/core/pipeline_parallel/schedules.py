@@ -13,7 +13,7 @@ from megatron.core.enums import ModelType
 from megatron.core.utils import get_attr_wrapped_model, get_model_type
 
 from megatron.core.split_parallel.schedules import forward_backward_split, forward_backward_split_selective
-from megatron.core.tensor_parallel.logging import do_log, store_grad_hook, set_allow_store_mid_tensor, store_mid_tensor
+from megatron.core.tensor_parallel.logging import store_mid_tensor
 from megatron import get_args
 
 # Types
@@ -380,12 +380,10 @@ def forward_backward_no_pipelining(*,
                               output_tensor_grad, model_type, timers, deallocate_pipeline_outputs)
                 
                 #@audit-print
-                set_allow_store_mid_tensor(True)
                 for name, test_param in model.named_parameters():
                     if name == "module.module.language_model.encoder.layers.0.self_attention.query_key_value.weight":
                         store_mid_tensor("grad_per_data", test_param.main_grad, data_category="grad")
-                        
-                if optimizer is not None:
+
                     optimizer.backward_epilogue()
 
     # Run computation for last microbatch out of context handler (want to
@@ -399,7 +397,6 @@ def forward_backward_no_pipelining(*,
                       output_tensor_grad, model_type, timers, deallocate_pipeline_outputs)
 
         #@audit-print
-        set_allow_store_mid_tensor(True)
         for name, test_param in model.named_parameters():
             if name == "module.module.language_model.encoder.layers.0.self_attention.query_key_value.weight":
                 store_mid_tensor("grad_per_data", test_param.main_grad, data_category="grad")

@@ -3,14 +3,15 @@ import torch
 # @ in [input, output]
 
 split8_forward_list = [
-    "forward_@_rank2_step1.pt",
-    "forward_@_rank2_step0.pt",
-    "forward_@_rank#_step1.pt",
-    "forward_@_rank#_step0.pt",
-    "forward_@_rank#_step3.pt",
-    "forward_@_rank#_step2.pt",
-    "forward_@_rank#_step5.pt",
-    "forward_@_rank#_step4.pt",
+    "forward_@.cnt1.rank2.pt",
+    "forward_@.cnt0.rank2.pt",
+    "forward_@.cnt1.rank#.pt",
+    "forward_@.cnt0.rank#.pt",
+    "forward_@.cnt3.rank#.pt",
+    "forward_@.cnt2.rank#.pt",
+    "forward_@.cnt5.rank#.pt",
+    "forward_@.cnt4.rank#.pt",
+
 ]
 
 def verify_output(PATH):
@@ -20,7 +21,7 @@ def verify_output(PATH):
         flag = True
         for i in range(8):
             flag = True
-            bt_str  = f"{PATH}recompute_{c}_rank2_step{i}.pt"
+            bt_str  = f"{PATH}recompute_{c}.cnt{i}.rank2.pt"
             btensor = torch.load(bt_str)
             ft_str  = f"{PATH}{split8_forward_list[i].replace('@', c)}"
             if '#' in ft_str:
@@ -41,7 +42,7 @@ def verify_output(PATH):
                 print(f"{ft_str} shape is {ftensor.shape} while {bt_str} shape is {btensor.shape}")
                 flag = False
             if not torch.allclose(ftensor, btensor, atol=1e-8, rtol=1e-5):
-                print(f"tensor not equal between {ft_str} and {bt_str}")
+                print(f"tensor not equal between {ft_str.split('/')[-1]} and {bt_str.split('/')[-1]}")
                 flag = False
             if flag == True: 
                 n += 1

@@ -24,7 +24,7 @@ from .utils import (
     split_tensor_into_1d_equal_chunks,
     gather_split_1d_tensor,
 )
-from .logging import do_log, store_mid_tensor, set_allow_store_mid_tensor
+from .logging import store_mid_tensor
 
 from megatron.core.utils import safely_set_viewless_tensor_data
 import nvtx
@@ -232,7 +232,6 @@ def check_rng_state_hash(tag = ""):
         rng_log_file.write(log_str)
 
 def check_rng_state(tag = ""):
-    set_allow_store_mid_tensor(True)
     global _MODEL_PARALLEL_RNG_TRACKER_NAME
     if not isinstance(_MODEL_PARALLEL_RNG_TRACKER_NAME, list):
         rng_state = get_cuda_rng_tracker().get_states()[_MODEL_PARALLEL_RNG_TRACKER_NAME]
@@ -265,10 +264,8 @@ class CheckpointFunction(torch.autograd.Function):
             outputs = run_function(*args)
 
         #@audit-print
-        set_allow_store_mid_tensor(True)
         store_mid_tensor("forward_input", args[0], data_category="io")
         store_mid_tensor("forward_output", outputs, data_category="io")
-        set_allow_store_mid_tensor(False)
         # Divide hidden states across model parallel group and only keep
         # the chunk corresponding to the current rank.
         if distribute_saved_activations:
@@ -306,7 +303,6 @@ class CheckpointFunction(torch.autograd.Function):
         # Compute the forward pass.
         detached_inputs = detach_variable(inputs)
         #@audit-print
-        set_allow_store_mid_tensor(True)
         store_mid_tensor("backward_input", inputs[0], data_category="io")
         store_mid_tensor("backward_output_grad", args[0], data_category="io")
         with torch.enable_grad():
@@ -327,7 +323,6 @@ class CheckpointFunction(torch.autograd.Function):
         #@audit-print
         store_mid_tensor("backward_output", outputs[0], data_category="io")
         store_mid_tensor("backward_input_grad", grads[0], data_category="io")
-        set_allow_store_mid_tensor(False)
         return (None, None) + grads
 
 

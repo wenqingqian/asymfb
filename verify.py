@@ -342,9 +342,10 @@ if __name__ == "__main__":
     elif args.type == "weight":
         from tests.verify_weight import verify_weight
         verify_weight(PATH)
+        print("name list need update")
     elif args.type == "rng":
         from tests.verify_rng import verify_rng
-        verify_rng(PATH)
+        verify_rng(PATH+"rng/")
     elif args.type == "output":
         from tests.verify_output import verify_output
-        verify_output(PATH)
+        verify_output(PATH+"output/")

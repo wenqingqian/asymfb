@@ -47,7 +47,6 @@ from .utils import (
 
 from megatron import get_args
 
-from .logging import store_mid_tensor
 from megatron.core.DEBUG import mark
 from megatron.core.split_parallel.activation_agent import get_weight_agent
 

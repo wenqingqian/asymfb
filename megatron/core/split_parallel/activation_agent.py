@@ -21,7 +21,7 @@ from megatron.core.parallel_state import (
     is_rank_in_split_backward_ranks,
 )
 
-from megatron.core.tensor_parallel.logging import do_log, store_mid_tensor, set_allow_store_mid_tensor
+from megatron.core.tensor_parallel.logging import do_log, store_mid_tensor
 
 import time
 
@@ -114,7 +114,6 @@ class WeightAgent:
 
     for check_buffer_item in self.check_buffer_list:
       #@audit-print
-      set_allow_store_mid_tensor(True)
       bucket_name_str = ""
       for name_seg in check_buffer_item[0]:
         bucket_name_str = bucket_name_str + str(name_seg) + "_"
@@ -337,7 +336,6 @@ class ActivationAgent:
     call on layer forward of forward-GPU. set the tensor_value to tensor_id.
     '''
     #@audit-print
-    set_allow_store_mid_tensor(True)
     store_mid_tensor("set_tensor", tensor_value, data_category="agent")
     if get_split_model_parallel_rank() == 0:
       shapes = None
@@ -361,7 +359,6 @@ class ActivationAgent:
       buffer_item["occupied_range"][1] = (buffer_item["occupied_range"][1] + 1) % buffer_item["timer"].shape[0]
 
     #@audit-print
-    set_allow_store_mid_tensor(True)
     bucket_name = (self.bucket_major_version, empty_buffer_slot_index.item())
     if bucket_name not in get_global_memory_buffer().tamed or get_global_memory_buffer().tamed[bucket_name]:
       result_tensor_buffer = get_global_memory_buffer().get_full_tensor_in_bucket(bucket_name)
@@ -521,7 +518,6 @@ class ActivationAgent:
       copy_count = len(buffer_item["buffer"])
 
       #@audit-print
-      set_allow_store_mid_tensor(True)
 
       if is_rank_in_split_forward_ranks():
         #@audit-print
@@ -539,7 +535,6 @@ class ActivationAgent:
         buffer_item["occupied_range"][1] = (buffer_item["occupied_range"][1]+1)%copy_count
 
       #@audit-print
-      set_allow_store_mid_tensor(False)
       do_log(get_split_model_parallel_rank(), f"successfully send/recv {req_id}.")
     self.waiting_req_ids = []
     self.waiting_req_list = []
@@ -600,9 +595,7 @@ class ActivationAgent:
       bucket_buffer_device = bucket_buffer_tensor.device
       do_log(get_split_model_parallel_rank(), "      dtype {}".format(dtype))
       #@audit-print
-      set_allow_store_mid_tensor(True)
       store_mid_tensor(str(dtype)+"_", bucket_buffer_tensor, data_category="agent")
-      set_allow_store_mid_tensor(False)
 
       src_rank = get_split_model_parallel_forward_ranks()
       if bucket_buffer_device == torch.device("cpu"):

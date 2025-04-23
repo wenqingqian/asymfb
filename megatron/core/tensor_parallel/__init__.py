@@ -41,8 +41,6 @@ from .logging import (
     init_log,
     do_log,
     store_mid_tensor,
-    set_allow_store_mid_tensor,
-    store_grad_hook,
     check_mem_occupied
 )
 
@@ -82,6 +80,4 @@ __all__ = [
     "init_log",
     "do_log",
     "store_mid_tensor",
-    "set_allow_store_mid_tensor",
-    "store_grad_hook"
 ]

@@ -652,7 +652,12 @@ def _add_logging_args(parser):
                        help='Enable world size logging to tensorboard.')
     group.add_argument('--no-store-mid-tensor', action='store_true',
                        help='Disable store mid tensor')
-
+    group.add_argument('--store-mid-tensor-type', nargs='+')
+    group.add_argument('--no-log', action='store_true',
+                       help='Disable log')
+    group.add_argument('--store-mid-tensor-path', type=str, default="None")
+    group.add_argument('--store-mid-tensor-in-categories', action='store_true',
+                       help='Enable store mid tensor in categories')
     return parser
 
 
