@@ -165,7 +165,7 @@ def verify_rng(PATH):
 
 # @ belong to [2-7]
 # & in [c, g]
-# * in [bias]
+# * in [bias_dropout, bias_dropout_2]
 # ! = @ - 2
 rng_each_layer_list = [
     ["forward_rng_rank@_&pu_attention_dropout_0.pt", "recompute_rng_rank@_&pu_attention_dropout_3.pt"],
@@ -185,21 +185,21 @@ rng_each_layer_list = [
         ["forward_rng_rank1_&pu_attention_dropout_5_!.pt", "recompute_rng_rank@_&pu_attention_dropout_8.pt"],
 
 
-    ["forward_rng_&pu_*_dropout.cnt0.rank@.pt", "recompute_rng_&pu_*_dropout.cnt1.rank@.pt"],
-    ["forward_rng_&pu_*_dropout.cnt1.rank@.pt", "recompute_rng_&pu_*_dropout.cnt0.rank@.pt"],
+    ["forward_rng_&pu_*.cnt0.rank@.pt", "recompute_rng_&pu_*.cnt1.rank@.pt"],
+    ["forward_rng_&pu_*.cnt1.rank@.pt", "recompute_rng_&pu_*.cnt0.rank@.pt"],
 
-    ["forward_rng_&pu_*_dropout.cnt0.rank0.pt", "recompute_rng_&pu_*_dropout.cnt3.rank@.pt"],
-    ["forward_rng_&pu_*_dropout.cnt1.rank0.pt", "recompute_rng_&pu_*_dropout.cnt2.rank@.pt"],
-    ["forward_rng_&pu_*_dropout.cnt0.rank1.pt", "recompute_rng_&pu_*_dropout.cnt3.rank@.pt"],
-        ["forward_rng_&pu_*_dropout.cnt1.rank1.pt", "recompute_rng_&pu_*_dropout.cnt2.rank@.pt"],
-    ["forward_rng_&pu_*_dropout.cnt2.rank0.pt", "recompute_rng_&pu_*_dropout.cnt5.rank@.pt"],
-    ["forward_rng_&pu_*_dropout.cnt3.rank0.pt", "recompute_rng_&pu_*_dropout.cnt4.rank@.pt"],
-    ["forward_rng_&pu_*_dropout.cnt2.rank1.pt", "recompute_rng_&pu_*_dropout.cnt5.rank@.pt"],
-        ["forward_rng_&pu_*_dropout.cnt3.rank1.pt", "recompute_rng_&pu_*_dropout.cnt4.rank@.pt"],
-    ["forward_rng_&pu_*_dropout.cnt4.rank0.pt", "recompute_rng_&pu_*_dropout.cnt7.rank@.pt"],
-    ["forward_rng_&pu_*_dropout.cnt5.rank0.pt", "recompute_rng_&pu_*_dropout.cnt6.rank@.pt"],
-    ["forward_rng_&pu_*_dropout.cnt4.rank1.pt", "recompute_rng_&pu_*_dropout.cnt7.rank@.pt"],
-        ["forward_rng_&pu_*_dropout.cnt5.rank1.pt", "recompute_rng_&pu_*_dropout.cnt6.rank@.pt"],
+    ["forward_rng_&pu_*.cnt0.rank0.pt", "recompute_rng_&pu_*.cnt3.rank@.pt"],
+    ["forward_rng_&pu_*.cnt1.rank0.pt", "recompute_rng_&pu_*.cnt2.rank@.pt"],
+    ["forward_rng_&pu_*.cnt0.rank1.pt", "recompute_rng_&pu_*.cnt3.rank@.pt"],
+        ["forward_rng_&pu_*.cnt1.rank1.pt", "recompute_rng_&pu_*.cnt2.rank@.pt"],
+    ["forward_rng_&pu_*.cnt2.rank0.pt", "recompute_rng_&pu_*.cnt5.rank@.pt"],
+    ["forward_rng_&pu_*.cnt3.rank0.pt", "recompute_rng_&pu_*.cnt4.rank@.pt"],
+    ["forward_rng_&pu_*.cnt2.rank1.pt", "recompute_rng_&pu_*.cnt5.rank@.pt"],
+        ["forward_rng_&pu_*.cnt3.rank1.pt", "recompute_rng_&pu_*.cnt4.rank@.pt"],
+    ["forward_rng_&pu_*.cnt4.rank0.pt", "recompute_rng_&pu_*.cnt7.rank@.pt"],
+    ["forward_rng_&pu_*.cnt5.rank0.pt", "recompute_rng_&pu_*.cnt6.rank@.pt"],
+    ["forward_rng_&pu_*.cnt4.rank1.pt", "recompute_rng_&pu_*.cnt7.rank@.pt"],
+        ["forward_rng_&pu_*.cnt5.rank1.pt", "recompute_rng_&pu_*.cnt6.rank@.pt"],
 
     ["forward_rng_rank@_model-parallel-rng!_attention_dropout_0.pt", "recompute_rng_rank@_model-parallel-rng!_attention_dropout_3.pt"],
     ["forward_rng_rank@_model-parallel-rng!_attention_dropout_1.pt", "recompute_rng_rank@_model-parallel-rng!_attention_dropout_2.pt"],
@@ -253,7 +253,7 @@ def expand_with(lists, char):
         lstr, rstr = item
         if char in lstr or char in rstr:
             if char == '@':
-                for i in range(2, 8):
+                for i in range(2,8):
                     lstr_new = lstr.replace('@', str(i)).replace('!', str(i-2))
                     rstr_new = rstr.replace('@', str(i)).replace('!', str(i-2))
                     new_list.append([lstr_new, rstr_new])
@@ -263,7 +263,7 @@ def expand_with(lists, char):
                     rstr_new = rstr.replace('&', f"{cg}")
                     new_list.append([lstr_new, rstr_new])
             elif char == '*':
-                for ba in ('bias',):
+                for ba in ('bias_dropout', 'bias_dropout_1', 'bias_dropout_2'):
                     lstr_new = lstr.replace('*', f"{ba}")
                     rstr_new = rstr.replace('*', f"{ba}")
                     new_list.append([lstr_new, rstr_new])

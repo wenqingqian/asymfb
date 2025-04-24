@@ -179,7 +179,7 @@ class SplitCheckpointFunction(torch.autograd.Function):
             if rank == 0 or rank == 1 or rank == 2:
                 store_mid_tensor(outputs, "forward_output", data_category="output")
         if get_split_model_parallel_world_size() == 4:
-            if rank == 0 or rank == 1:
+            if rank == 0 or rank == 1 or rank == 2:
                 store_mid_tensor(outputs, "forward_output", data_category="output")
 
         #@audit-print
@@ -227,7 +227,7 @@ class SplitCheckpointFunction(torch.autograd.Function):
                     if rank == 0 or rank == 1 or rank == 2:
                         store_mid_tensor(arg, "forward_input", data_category="output")
                 if get_split_model_parallel_world_size() == 4:
-                    if rank == 0 or rank == 1:
+                    if rank == 0 or rank == 1 or rank == 2:
                         store_mid_tensor(arg, "forward_input", data_category="output")
             else:
                 ctx.num_dict["args"].append(None)
@@ -293,7 +293,7 @@ class SplitCheckpointFunction(torch.autograd.Function):
             if rank == 0 or rank == 1 or rank == 2:
                 store_mid_tensor(inputs[0], "recompute_input", data_category="output")
         if get_split_model_parallel_world_size() == 4:
-            if rank == 0 or rank == 1:
+            if rank == 0 or rank == 1 or rank == 2:
                 store_mid_tensor(inputs[0], "recompute_input", data_category="output")
 
         # Compute the forward pass.
@@ -316,7 +316,7 @@ class SplitCheckpointFunction(torch.autograd.Function):
             if rank == 0 or rank == 1 or rank == 2:
                 store_mid_tensor(outputs, "recompute_output", data_category="output")
         if get_split_model_parallel_world_size() == 4:
-            if rank == 0 or rank == 1:
+            if rank == 0 or rank == 1 or rank == 2:
                 store_mid_tensor(outputs, "recompute_output", data_category="output")
 
         # Set the states back to what it was at the start of this function.

@@ -1145,18 +1145,22 @@ class ParallelAttention(MegatronModule):
         return output, bias
 
 
-def bias_dropout_add(x, bias, residual, prob, training):
-    # type: (Tensor, Optional[Tensor], Tensor, float, bool) -> Tensor
+def bias_dropout_add(x: torch.Tensor, bias: Optional[torch.Tensor], residual: torch.Tensor, prob: float, training: bool, do_split: int):
     if bias is not None:
         x = x + bias
     out = torch.nn.functional.dropout(x, p=prob, training=training)
+    if do_split>=0:
+        split_size:int = int(out.shape[1]/2)
+        output0, output1 = torch.split(out, split_size, dim=1)
+        out = output0 if do_split == 0 else output1
+
     out = residual + out
     return out
 
 
 def get_bias_dropout_add(training):
-    def _bias_dropout_add(x, bias, residual, prob):
-        return bias_dropout_add(x, bias, residual, prob, training)
+    def _bias_dropout_add(x, bias, residual, prob, do_split):
+        return bias_dropout_add(x, bias, residual, prob, training, do_split)
     return _bias_dropout_add
 
 
@@ -1164,16 +1168,18 @@ def get_bias_dropout_add(training):
 def bias_dropout_add_fused_train(x: torch.Tensor,
                                  bias: Optional[torch.Tensor],
                                  residual: torch.Tensor,
-                                 prob: float) -> torch.Tensor:
-    return bias_dropout_add(x, bias, residual, prob, True)
+                                 prob: float,
+                                 do_split:int = -1) -> torch.Tensor:
+    return bias_dropout_add(x, bias, residual, prob, True, do_split)
 
 
 @torch.jit.script
 def bias_dropout_add_fused_inference(x: torch.Tensor,
                                      bias: Optional[torch.Tensor],
                                      residual: torch.Tensor,
-                                     prob: float) -> torch.Tensor:
-    return bias_dropout_add(x, bias, residual, prob, False)
+                                     prob: float,
+                                     do_split:int = -1) -> torch.Tensor:
+    return bias_dropout_add(x, bias, residual, prob, False, do_split)
 
 
 class ParallelTransformerLayer(MegatronModule):
@@ -1293,7 +1299,7 @@ class ParallelTransformerLayer(MegatronModule):
         layernorm_output = self.input_layernorm(hidden_states)
         # Self attention.
 
-        store_mid_tensor(hidden_states, f"{prefix}_transformer_layer_input_layernorm", data_category="output")
+        store_mid_tensor(layernorm_output, f"{prefix}_transformer_layer_input_layernorm", data_category="output")
 
         assert inference_params is None
 
@@ -1304,8 +1310,8 @@ class ParallelTransformerLayer(MegatronModule):
                 inference_params=inference_params,
                 rotary_pos_emb=rotary_pos_emb)
         
-        store_mid_tensor(hidden_states, f"{prefix}_transformer_layer_attention_output", data_category="output")
-        store_mid_tensor(hidden_states, f"{prefix}_transformer_layer_attention_bias", data_category="output")
+        store_mid_tensor(attention_output, f"{prefix}_transformer_layer_attention_output", data_category="output")
+        store_mid_tensor(attention_bias, f"{prefix}_transformer_layer_attention_bias", data_category="output")
 
         cpu_rng_state = torch.get_rng_state()
         cuda_rng_state = torch.cuda.get_rng_state()
@@ -1324,6 +1330,12 @@ class ParallelTransformerLayer(MegatronModule):
         else:
             residual = hidden_states
 
+        do_split = -1
+        if mpu.get_split_model_parallel_world_size() == 8 and \
+            rank in mpu.get_split_forward_ranks():
+            zero = torch.zeros_like(attention_output, dtype=torch.float16, device=torch.cuda.current_device())
+            attention_output = torch.concat([attention_output, zero] if rank == 0 else [zero, attention_output], dim=1)
+            do_split = rank
         if self.drop_path is None:
             # jit scripting for a nn.module (with dropout) is not
             # trigerring the fusion kernel. For now, we use two
@@ -1338,21 +1350,38 @@ class ParallelTransformerLayer(MegatronModule):
                 bias_dropout_add_func = get_bias_dropout_add(self.training)
 
             if attention_bias is not None:
-                attention_bias = attention_bias.expand_as(residual)
+                attention_bias = attention_bias.expand_as(attention_output)
             with self.bias_dropout_add_exec_handler():
                 layernorm_input = bias_dropout_add_func(
                     attention_output,
                     attention_bias,
                     residual,
-                    self.hidden_dropout)
+                    self.hidden_dropout,
+                    do_split)
         else:
+            assert 0
             out = torch.nn.functional.dropout(attention_output + attention_bias,
                                               p=self.hidden_dropout,
                                               training=self.training)
             layernorm_input = residual + self.drop_path(out)
 
+
+        cpu_rng_state = torch.get_rng_state()
+        cuda_rng_state = torch.cuda.get_rng_state()
+        cuda_rng_state_tracker = get_cuda_rng_tracker().get_states()
+        rank = get_split_model_parallel_rank()
+        prefix = "recompute" if get_doing_recomputation() else "forward"
+        store_mid_tensor(cpu_rng_state,  f"{prefix}_rng_cpu_bias_dropout_1", data_category="rng")
+        store_mid_tensor(cuda_rng_state, f"{prefix}_rng_gpu_bias_dropout_1", data_category="rng")
+        for name, r in cuda_rng_state_tracker.items():
+            store_mid_tensor(r,  f"{prefix}_rng_{name}_bias_dropout_1", data_category="rng")
+
+        store_mid_tensor(layernorm_input, f"{prefix}_transformer_layer_dropout_output", data_category="output")
+
         # Layer norm post the self attention.
         layernorm_output = self.post_attention_layernorm(layernorm_input)
+
+        store_mid_tensor(layernorm_output, f"{prefix}_transformer_layer_post_attn_layernorm", data_category="output")
 
         if self.layer_type == LayerType.decoder:
             attention_output, attention_bias = \
@@ -1373,7 +1402,8 @@ class ParallelTransformerLayer(MegatronModule):
                     attention_output,
                     attention_bias,
                     residual,
-                    self.hidden_dropout)
+                    self.hidden_dropout,
+                    do_split)
 
             # Layer norm post the decoder attention
             layernorm_output = self.post_inter_attention_layernorm(layernorm_input)
@@ -1381,6 +1411,9 @@ class ParallelTransformerLayer(MegatronModule):
         # MLP.
 
         mlp_output, mlp_bias = self.mlp(layernorm_output)
+
+        store_mid_tensor(mlp_output, f"{prefix}_transformer_layer_mlp_output", data_category="output")
+        store_mid_tensor(mlp_bias, f"{prefix}_transformer_layer_mlp_bias", data_category="output")
 
         #@audit-print
         store_mid_tensor("mlp_layer_output_higher", mlp_output, data_category="io")
@@ -1392,15 +1425,30 @@ class ParallelTransformerLayer(MegatronModule):
         else:
             residual = layernorm_input
 
+        if mpu.get_split_model_parallel_world_size() == 8 and \
+            rank in mpu.get_split_forward_ranks():
+            mlp_output = torch.concat([mlp_output, zero] if rank == 0 else [zero, mlp_output], dim=1)
+
+        cpu_rng_state = torch.get_rng_state()
+        cuda_rng_state = torch.cuda.get_rng_state()
+        cuda_rng_state_tracker = get_cuda_rng_tracker().get_states()
+        rank = get_split_model_parallel_rank()
+        prefix = "recompute" if get_doing_recomputation() else "forward"
+        store_mid_tensor(cpu_rng_state,  f"{prefix}_rng_cpu_bias_dropout_2", data_category="rng")
+        store_mid_tensor(cuda_rng_state, f"{prefix}_rng_gpu_bias_dropout_2", data_category="rng")
+        for name, r in cuda_rng_state_tracker.items():
+            store_mid_tensor(r,  f"{prefix}_rng_{name}_bias_dropout_2", data_category="rng")
+
         if self.drop_path is None:
             if mlp_bias is not None:
-                mlp_bias = mlp_bias.expand_as(residual)
+                mlp_bias = mlp_bias.expand_as(mlp_output)
             with self.bias_dropout_add_exec_handler():
                 output = bias_dropout_add_func(
                     mlp_output,
                     mlp_bias,
                     residual,
-                    self.hidden_dropout)
+                    self.hidden_dropout,
+                    do_split)
 
             # Jit compiled function creates 'view' tensor. This tensor
             # potentially gets saved in the MPU checkpoint function context,
@@ -1413,6 +1461,7 @@ class ParallelTransformerLayer(MegatronModule):
                                                      keep_graph = True)
 
         else:
+            assert 0
             if mlp_bias is not None:
                 mlp_output = mlp_output + mlp_bias
             out = torch.nn.functional.dropout(mlp_output,
@@ -1421,12 +1470,12 @@ class ParallelTransformerLayer(MegatronModule):
             output = residual + self.drop_path(out)
 
         #@audit-print
-        store_mid_tensor("before_final_layernorm", output, data_category="io")
+        store_mid_tensor(f"{prefix}_transformer_layer_before_final_layernorm", output, data_category="output")
 
         if self.fuse_final_layernorm:
             output = self.final_layernorm(output)
 
-        store_mid_tensor("after_final_layernorm", output, data_category="io")
+        store_mid_tensor(f"{prefix}_transformer_layer_after_final_layernorm", output, data_category="output")
 
         return output
 

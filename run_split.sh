@@ -9,7 +9,7 @@ fi
 base=$(pwd)
 LOG_PATH="$base/data/output/"
 mkdir -p "$LOG_PATH"
-rm ./data/pt/*
+rm -r ./data/pt/
 
 
 
@@ -73,7 +73,7 @@ if [ "$2" = "opt6" ]; then
     MODEL_ARGS="
         --num-layers 2 \
         --hidden-size 4608 \
-        --num-attention-heads 36 \
+        --num-attention-heads 48 \
         --seq-length 2048 \
         --max-position-embeddings 2048 \
     "
@@ -134,7 +134,7 @@ DISTRIBUTED_ARGS="
 "
 
 TRAINING_ARGS="
-    --lr 0.00015 \
+    --lr 0.0015 \
     --train-iters 1 \
     --lr-decay-iters 320000 \
     --lr-decay-style cosine \
@@ -165,7 +165,11 @@ OUTPUT_ARGS="
     --eval-interval 100000 \
     --eval-iters 100000 \
     --no-save-optim \
-    --no-save-rng
+    --no-save-rng \
+    --store-mid-tensor-path /workspace/data/pt \
+    --store-mid-tensor-type output rng \
+    --store-mid-tensor-in-categories \
+    --no-log \
 "
 
 time=$(date "+%Y.%m.%d_%H.%M")

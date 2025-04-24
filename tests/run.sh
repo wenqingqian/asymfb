@@ -31,6 +31,14 @@ elif [ "$1" = "broadcast" ]; then
     # Test broadcast implementation
     echo "Testing broadcast implementation..."
     torchrun $DISTRIBUTED_ARGS broadcast.py &> "$(pwd)/output_wqq.bc.log"
+elif [ "$1" = "broadcast_async" ]; then
+    # Test broadcast implementation
+    echo "Testing broadcast async implementation..."
+    torchrun $DISTRIBUTED_ARGS broadcast_async_deadlock.py &> "$(pwd)/output_wqq.bc.async.log"
+elif [ "$1" = "random" ]; then
+    # Test rng state 
+    echo "Testing rng state by different size"
+    torchrun $DISTRIBUTED_ARGS random_.py &> "$(pwd)/output_wqq.rd.log"
 else
-    torchrun $DISTRIBUTED_ARGS test.py
+    echo "Invalid option $1"
 fi
