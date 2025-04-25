@@ -12,7 +12,6 @@ mkdir -p "$LOG_PATH"
 rm -r ./data/pt/
 
 
-
 if [ "$1" = "tp4" ]; then
     export CUDA_VISIBLE_DEVICES=0,1,2,3
     GPUS_PER_NODE=4

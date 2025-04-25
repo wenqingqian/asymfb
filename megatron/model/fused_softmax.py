@@ -140,8 +140,6 @@ class FusedScaleMaskSoftmax(nn.Module):
             self.scale is None or softmax_in_fp32
         ), "softmax should be in fp32 when scaled"
 
-        # print(f"[{__file__}] must come here : softmax in fp32({self.softmax_in_fp32}) : scale({self.scale})")
-
     def forward(self, input, mask):
         # [b, np, sq, sk]
         assert input.dim() == 4
@@ -153,7 +151,6 @@ class FusedScaleMaskSoftmax(nn.Module):
 
     def is_kernel_available(self, mask, b, np, sq, sk):
         attn_batches = b * np
-        # return False
 
         if (
             self.scaled_masked_softmax_fusion  # user want to fuse
@@ -175,7 +172,7 @@ class FusedScaleMaskSoftmax(nn.Module):
         return False
 
     def forward_fused_softmax(self, input, mask):
-        # print(f"must come here 1ffs : self.input_in_fp16({self.input_in_fp16}):softmaxfp32({self.softmax_in_fp32})")
+
         b, np, sq, sk = input.size()
         scale = self.scale if self.scale is not None else 1.0
 
@@ -194,7 +191,7 @@ class FusedScaleMaskSoftmax(nn.Module):
                 return ScaledSoftmax.apply(input, scale)
 
     def forward_torch_softmax(self, input, mask):
-        # print(f"must come here 2fts : self.input_in_fp16({self.input_in_fp16}):softmaxfp32({self.softmax_in_fp32})")
+
         if self.input_in_float16 and self.softmax_in_fp32:
             input = input.float()
 

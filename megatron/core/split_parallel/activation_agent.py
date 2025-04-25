@@ -345,7 +345,7 @@ class ActivationAgent:
       if getattr(tensor_value, "dtype"):
         dtypes = tensor_value.dtype
 
-      print(f"set tensor inner: id:{tensor_id},val:type:{dtypes},shape:{shapes}")
+      do_log(f"set tensor inner: id:{tensor_id},val:type:{dtypes},shape:{shapes}")
     buffer_item = self.id2obj_dict[tensor_id]
     empty_buffer_slot_index = self.get_empty_buffer_slot(buffer_item)
     buffer_item["buffer"][empty_buffer_slot_index].copy_(tensor_value)
@@ -497,13 +497,16 @@ class ActivationAgent:
   def wait_last_schedule(self):
     args = get_args()
     #@audit-ok
+    do_log(f"\n----> rank {get_split_model_parallel_rank()}, start wait last schedule")
     for req in self.waiting_req_list:
       req.wait()
+    do_log(f"\n----> rank {get_split_model_parallel_rank()}, end wait last schedule")
 
     # for split8 concat
     if self.split8:
       if is_rank_in_split_backward_ranks():
         if self.waiting_bucket_name is not None:
+          do_log(f"\n----> rank {get_split_model_parallel_rank()}, do twice hidden state concat on backward rank")
           buffer0 = self.split8buffer.concat_buffer_piece0.view(3, args.seq_length, args.micro_batch_size, args.hidden_size)
           buffer1 = self.split8buffer.concat_buffer_piece1.view(3, args.seq_length, args.micro_batch_size, args.hidden_size)
           self.split8buffer.concat_buffer[:,:,:args.micro_batch_size,:] = buffer0
@@ -611,6 +614,7 @@ class ActivationAgent:
       if self.split8:
         rank = get_split_model_parallel_rank()
         if bucket_buffer_tensor.shape == self.hidden_states_size_double:
+          do_log(f"\n----> rank {rank}, do twice broadcast (hidden state) recv on backward rank")
           assert is_rank_in_split_backward_ranks()
           req1 = torch.distributed.broadcast(self.split8buffer.concat_buffer_piece0, src=src_rank[0], group=group[0], async_op=True)
           req2 = torch.distributed.broadcast(self.split8buffer.concat_buffer_piece1, src=src_rank[1], group=group[1], async_op=True)
@@ -620,17 +624,21 @@ class ActivationAgent:
           assert self.waiting_bucket_name is None
           self.waiting_bucket_name = bucket_name
         elif bucket_buffer_tensor.shape == self.hidden_states_size:
+          do_log(f"\n----> rank {rank}, do broadcast (hidden state) send on forward rank")
           assert is_rank_in_split_forward_ranks()
           req = torch.distributed.broadcast(bucket_buffer_tensor, src=src_rank[rank], group=group[rank], async_op=True)
           self.waiting_req_list.append(req)
         else:
           if rank == 0:
+            do_log(f"\n----> rank {rank}, do broadcast (rng state) send on forward rank")
             req = torch.distributed.broadcast(bucket_buffer_tensor, src=src_rank[rank], group=group[rank], async_op=True)
             self.waiting_req_list.append(req)
           elif rank != 1:
+            do_log(f"\n----> rank {rank}, do broadcast (rng state) recv on backward rank")
             req = torch.distributed.broadcast(bucket_buffer_tensor, src=src_rank[0], group=group[0], async_op=True)
             self.waiting_req_list.append(req)
       else:
+        do_log(f"\n----> rank {get_split_model_parallel_rank()}, do broadcast with shape {bucket_buffer_tensor.shape}")
         req = torch.distributed.broadcast(bucket_buffer_tensor, src=src_rank[0], group=group, async_op=True)
         self.waiting_req_list.append(req)
 

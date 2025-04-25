@@ -15,9 +15,12 @@ def init_log(rank):
       os.mkdir(dir_name_1)
   torch.distributed.barrier()
 
-def do_log(rank, tag, info="", category="log"):
+def do_log(rank, tag=None, info="", category="log", flush=False):
   args = get_args()
   if args.no_log:
+    return
+  if tag == None and isinstance(rank, str):
+    do_log_raw(rank,flush)
     return
   if rank == None:
     rank = torch.distributed.get_rank()
@@ -30,6 +33,8 @@ def do_log(rank, tag, info="", category="log"):
     with open(file_name, "w") as log_file:
       log_file.write(tag+" "+str(info)+"!\n")
 
+def do_log_raw(log,flush):
+  print(log,flush=flush)
 
 def check_mem_occupied(tag=""):
   from megatron.core import mpu

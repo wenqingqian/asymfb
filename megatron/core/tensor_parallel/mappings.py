@@ -13,9 +13,9 @@ from megatron.core.parallel_state import (
 )
 from .utils import split_tensor_along_last_dim
 from megatron.core.split_parallel.activation_agent import get_activation_agent, get_doing_recomputation
+from megatron.core.tensor_parallel.logging import do_log
 
-
-def _reduce(input_):
+def _reduce(input_, is_all_gpu=False):
     """All-reduce the input tensor across model parallel group."""
 
     # Bypass the function if we are using only 1 GPU.
@@ -23,6 +23,9 @@ def _reduce(input_):
         return input_
 
     # All-reduce.
+    do_log(f"----> rank {get_split_model_parallel_rank()}, _reduce actually start")
+    if is_all_gpu:
+        assert get_tensor_model_parallel_group() == get_split_model_parallel_group()
     torch.distributed.all_reduce(input_, group=get_tensor_model_parallel_group())
 
     return input_
@@ -229,9 +232,11 @@ class _BroadcastToModelParallelRegion(torch.autograd.Function):
         broadcast_on_forward = ctx.broadcast_on_forward
         if not broadcast_on_forward:
             if not is_rank_lm_output_master(backward=True):
+                do_log(f"----> rank {get_split_model_parallel_rank()}, zero_ start", flush=True)
                 with torch.no_grad():
                     grad_output.zero_()
-        grad_input = _reduce(grad_output)
+        do_log(f"----> rank {get_split_model_parallel_rank()}, _reduce start", flush=True)
+        grad_input = _reduce(grad_output, not broadcast_on_forward)
         if not permute:
             return grad_input, None, None
         else:

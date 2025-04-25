@@ -32,8 +32,7 @@ class CudaRNGStatesCompensator:
 
     def compensate(self, size):
         """
-        Compensate the RNG state using the formula:
-
+        just a demo
         """
         if not self.split8:
             return 
@@ -45,13 +44,10 @@ class CudaRNGStatesCompensator:
         print(f"rank? philox is {v}")
         assert rng.shape == (16,) and rng.dtype == torch.uint8
         
-        # 转换为 int32 处理溢出
         rng_int = rng.to(torch.int32)
-        
-        # 初始加法
+
         rng_int[8] += v
-        
-        # 进位处理
+
         carry = rng_int[8] // 256
         rng_int[8] %= 256
         
