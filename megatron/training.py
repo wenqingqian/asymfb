@@ -536,9 +536,9 @@ def train_step(forward_step_func, data_iterator,
     if iter_ != 0:
         for name, test_param in model[0].named_parameters():
             if name == "module.module.language_model.encoder.layers.0.input_layernorm.weight":
-                tensor_parallel.store_mid_tensor(test_param, f"weight_input_layernorm_layer0_after_iter{iter_}")
+                tensor_parallel.store_mid_tensor(test_param, f"weight_input_layernorm_layer0_after_iter{iter_}", data_category="weight")
             if name == "module.module.language_model.encoder.layers.0.post_attention_layernorm.weight":
-                tensor_parallel.store_mid_tensor(test_param, f"weight_post_attention_layernorm_layer0_after_iter{iter_}")
+                tensor_parallel.store_mid_tensor(test_param, f"weight_post_attention_layernorm_layer0_after_iter{iter_}", data_category="weight")
     iter_+=1
     tensor_parallel.check_mem_occupied("\tafter optimizer gather")
 
