@@ -115,7 +115,7 @@ def synchronize_rng_state(src2dst):
 # [wqq] debug
 def print0(msg):
     if get_split_model_parallel_rank()==0:
-        print(msg,flush=True)
+        do_log(f"----> rank 0 : {msg}",flush=True)
 
 class SplitCheckpointFunction(torch.autograd.Function):
     """This function is adapted from torch.utils.checkpoint with
