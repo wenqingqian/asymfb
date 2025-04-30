@@ -26,10 +26,10 @@ with open("$path", 'r') as file:
 if error == "":
     if len(times) < 3 and len(times) > 0: 
         error = "only one/two iteration"
-        time_per_iteration = "none"
+        time_per_iteration = -1
     elif len(times) == 0:
         error = "not found iteration"
-        time_per_iteration = "none"
+        time_per_iteration = -1
     else:
         error = ""
         time_number = len(times)
@@ -51,7 +51,7 @@ else:
             times.remove(min_time)
         time_per_iteration = sum(times) / len(times)
     else:
-        time_per_iteration = "none"
+        time_per_iteration = -1
 
 print(f"avg time / iteration : {time_per_iteration:.2f}, error: {error}")
 EOF

@@ -384,6 +384,7 @@ def forward_backward_no_pipelining(*,
                     if name == "module.module.language_model.encoder.layers.0.self_attention.query_key_value.weight":
                         store_mid_tensor("grad_per_data", test_param.main_grad, data_category="grad")
 
+                if optimizer is not None:
                     optimizer.backward_epilogue()
 
     # Run computation for last microbatch out of context handler (want to

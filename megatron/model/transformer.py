@@ -434,7 +434,7 @@ class CoreAttention(MegatronModule):
                     store_mid_tensor(cuda_rng_state, f"{prefix}_rng_rank{rank}_gpu_attention_dropout_{attention_dropout_cnt}", \
                                      data_category="rng", rank=False, cnt_by_name=False)
                     for name, r in cuda_rng_state_tracker.items():
-                        if int(name[-1]) == rank-2:
+                        if mpu.get_split_model_parallel_world_size() > 1 and int(name[-1]) == rank-2:
                             store_mid_tensor(r,  f"{prefix}_rng_rank{rank}_{name}_attention_dropout_{attention_dropout_cnt}", \
                                              data_category="rng", rank=False, cnt_by_name=False)
                     attention_dropout_cnt += 1

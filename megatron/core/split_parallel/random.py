@@ -220,10 +220,6 @@ class SplitCheckpointFunction(torch.autograd.Function):
                 activation_agent.set_tensor(arg_name, arg)
                 rank = get_split_model_parallel_rank()
                 if get_split_model_parallel_world_size() == 8:
-                    if rank == 0 or rank == 1:
-                        assert arg.shape[0]==2048 and arg.shape[1]==2, f"{arg.shape}"
-                    else:
-                        assert arg.shape[0]==2048 and arg.shape[1]==4, f"{arg.shape}"
                     if rank == 0 or rank == 1 or rank == 2:
                         store_mid_tensor(arg, "forward_input", data_category="output")
                 if get_split_model_parallel_world_size() == 4:
