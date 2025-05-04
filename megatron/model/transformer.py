@@ -1182,6 +1182,7 @@ def bias_dropout_add_fused_inference(x: torch.Tensor,
     return bias_dropout_add(x, bias, residual, prob, False, do_split)
 
 
+ZERO_BUFFER_FOR_DROPOUT = None
 class ParallelTransformerLayer(MegatronModule):
     """A single transformer layer.
 
@@ -1333,8 +1334,9 @@ class ParallelTransformerLayer(MegatronModule):
         do_split = -1
         if mpu.get_split_model_parallel_world_size() == 8 and \
             rank in mpu.get_split_forward_ranks():
-            zero = torch.zeros_like(attention_output, dtype=torch.float16, device=torch.cuda.current_device())
-            attention_output = torch.concat([attention_output, zero] if rank == 0 else [zero, attention_output], dim=1)
+            global ZERO_BUFFER_FOR_DROPOUT
+            attention_output = torch.concat([attention_output, ZERO_BUFFER_FOR_DROPOUT] \
+                                            if rank == 0 else [ZERO_BUFFER_FOR_DROPOUT, attention_output], dim=1)
             do_split = rank
         if self.drop_path is None:
             # jit scripting for a nn.module (with dropout) is not
@@ -1427,7 +1429,8 @@ class ParallelTransformerLayer(MegatronModule):
 
         if mpu.get_split_model_parallel_world_size() == 8 and \
             rank in mpu.get_split_forward_ranks():
-            mlp_output = torch.concat([mlp_output, zero] if rank == 0 else [zero, mlp_output], dim=1)
+            mlp_output = torch.concat([mlp_output, ZERO_BUFFER_FOR_DROPOUT]\
+                                     if rank == 0 else [ZERO_BUFFER_FOR_DROPOUT, mlp_output], dim=1)
 
         cpu_rng_state = torch.get_rng_state()
         cuda_rng_state = torch.cuda.get_rng_state()
@@ -1739,6 +1742,12 @@ class ParallelTransformer(MegatronModule):
                 sequence_parallel=args.sequence_parallel,
                 apply_layernorm_1p=args.apply_layernorm_1p)
 
+        global ZERO_BUFFER_FOR_DROPOUT
+        if args.split_model_parallel_size == 8 and mpu.is_rank_in_split_forward_ranks():
+            ZERO_BUFFER_FOR_DROPOUT = torch.empty((args.seq_length, args.micro_batch_size, args.hidden_size), dtype=torch.float16, device=torch.cuda.current_device())
+            ZERO_BUFFER_FOR_DROPOUT.requires_grad = False
+        else:
+            ZERO_BUFFER_FOR_DROPOUT = None
     def _get_layer(self, layer_number):
         return self.layers[layer_number]
 

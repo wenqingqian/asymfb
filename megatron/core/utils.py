@@ -6,7 +6,7 @@ import operator
 
 import torch
 
-from megatron.core import parallel_state, logging, DEBUG
+from megatron.core import logging, DEBUG
 
 
 def ensure_divisibility(numerator, denominator):
@@ -63,12 +63,29 @@ class GlobalMemoryBuffer:
         self.weight_bucket_len = {}
         self.tamed = {}
 
+        # *DEBUG check memory occupancy 
+        # self.debug_flag = logging.do_log_flag()
+        self.debug_flag = True
+        self.mem_occupancy_list  = []
+        self.mem_buffer_acc_size = 0
+        self.mem_buffer_acc_size_l = [0,0]
+
     def get_tensor(self, tensor_shape, dtype, name, required_len_min=0, start=0, device=None, as_param=False):
         required_len_actual = reduce(operator.mul, tensor_shape, 1)
         required_len = max(required_len_min, required_len_actual)
         if self.buffer.get((name, dtype), None) is None or \
                 self.buffer[(name, dtype)].numel() < required_len:
             assert start == 0
+
+            if self.debug_flag:
+                s = required_len * dtype.itemsize
+                self.mem_occupancy_list.append((s,f"{name}/param?{as_param}/{tensor_shape}"))
+                self.mem_buffer_acc_size += s
+                if as_param:
+                    self.mem_buffer_acc_size_l[0] += s
+                else:
+                    self.mem_buffer_acc_size_l[1] += s
+
             named_buffer = \
                 torch.empty(required_len,
                             dtype=dtype,
@@ -165,6 +182,72 @@ class GlobalMemoryBuffer:
             ret_tensor = self.buffer[(bucket_name, dtype)]
             ret[dtype] = ret_tensor
         return ret
+
+    def record(self, shape, name, as_param, dtype=torch.float16):
+        if not self.debug_flag:
+            return
+        
+        if not isinstance(shape, list) and not isinstance(shape, tuple):
+            shape = (shape,)
+        numel = 1
+        for dim in shape:
+            numel *= dim
+
+        bytes_per_element = dtype.itemsize
+        size_in_bytes = numel * bytes_per_element
+
+        desc = f"{name}/param?{as_param}/{shape}"
+        self.mem_occupancy_list.append((size_in_bytes, desc))
+
+        self.mem_buffer_acc_size += size_in_bytes
+        if as_param:
+            self.mem_buffer_acc_size_l[0] += size_in_bytes
+        else:
+            self.mem_buffer_acc_size_l[1] += size_in_bytes
+
+    def debug_print(self):
+        if not self.debug_flag:
+            return
+        from megatron.core import parallel_state
+
+        import sys
+        color_support = sys.stdout.isatty()
+        c1 = '\033[1;34m' if color_support else ''
+        c2 = '\033[0m' if color_support else ''
+        c3 = '\033[1;36m' if color_support else ''
+        c4 = '\033[1;33m' if color_support else ''
+        c5 = '\033[1;32m' if color_support else ''
+
+        lines = [f"\n{c1}========== memory buffer occupancy with rank {parallel_state.get_split_model_parallel_rank()} =========={c2}"]
+
+        idx_strs = [str(idx) for idx, _ in enumerate(self.mem_occupancy_list)]
+        val_strs = [f"{(item[0] // 1024) // 1024}" for idx, item in enumerate(self.mem_occupancy_list)]
+
+        mem_acc_str = str(self.mem_buffer_acc_size // 1024 // 1024)
+        max_idx_len = max(max(len(s) for s in idx_strs), 5)
+        max_val_len = max(max(len(s) for s in val_strs), len(mem_acc_str))
+        mem_acc_str = mem_acc_str.rjust(max_val_len)
+
+        for idx, item in enumerate(self.mem_occupancy_list):
+            idx_str = str(idx).rjust(max_idx_len)
+            val = (item[0] // 1024) // 1024
+            val_str = f"{val}".rjust(max_val_len)
+            
+            line = f"{c3}    {idx_str}{c2} | {c4}{val_str}MB{c2} | {c5}{item[1]}{c2}"
+            lines.append(line)
+        
+        lines.append(f"{c3}Summation{c2} : {c4}{mem_acc_str}MB{c2} "
+                     f"+ {3*self.mem_buffer_acc_size_l[0]//1024//1024}MB = "
+                     f"{self.mem_buffer_acc_size // 1024 // 1024+3*self.mem_buffer_acc_size_l[0]//1024//1024}MB| "
+                     f"Param {self.mem_buffer_acc_size_l[0]//1024//1024}MB and "
+                     f"Non-Param {self.mem_buffer_acc_size_l[1]//1024//1024}MB "
+                     f"optimizer+grad maybe {3*self.mem_buffer_acc_size_l[0]//1024//1024}MB")
+        
+        lines.append(f"{c3} MaxAlloc{c2} : {c4}{torch.cuda.max_memory_allocated()//1024**2:.0f}MB{c2}")
+
+        lines.append("========== ====== ====== ========= ==== ==== = ==========")
+        print("\n".join(lines))
+
 
 def _kernel_make_viewless_tensor(inp, requires_grad):
     '''Make a viewless tensor.

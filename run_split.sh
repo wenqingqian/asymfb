@@ -12,6 +12,7 @@ mkdir -p "$LOG_PATH"
 rm -r ./data/pt/
 
 
+micro_batch_size_rebuild=$3
 if [ "$1" = "tp4" ]; then
     export CUDA_VISIBLE_DEVICES=0,1,2,3
     GPUS_PER_NODE=4
@@ -61,6 +62,7 @@ elif [ "$1" = "split8" ]; then
         --manual-pre-post-process \
         --selective-split-parallel 
     "
+    micro_batch_size_rebuild=$(($micro_batch_size_rebuild / 2))
 else 
     echo "Invalid distribute type: $1"
     exit 1
@@ -70,7 +72,7 @@ fi
 # Model type
 if [ "$2" = "opt6" ]; then
     MODEL_ARGS="
-        --num-layers 2 \
+        --num-layers 32 \
         --hidden-size 4608 \
         --num-attention-heads 48 \
         --seq-length 2048 \
@@ -97,11 +99,42 @@ else
     exit 1
 fi
 
+
+# # Model type
+# if [ "$2" = "opt6" ]; then
+#     MODEL_ARGS="
+#         --num-layers 32 \
+#         --hidden-size 4608 \
+#         --num-attention-heads 48 \
+#         --seq-length 2048 \
+#         --max-position-embeddings 2048 \
+#     "
+# elif [ "$2" = "opt13" ]; then
+#     MODEL_ARGS="
+#         --num-layers 8 \
+#         --hidden-size 6144 \
+#         --num-attention-heads 48 \
+#         --seq-length 2048 \
+#         --max-position-embeddings 2048\
+#     "
+# elif [ "$2" = "llama7" ]; then
+#     MODEL_ARGS="
+#         --num-layers 12 \
+#         --hidden-size 4608 \
+#         --num-attention-heads 36 \
+#         --seq-length 4096 \
+#         --max-position-embeddings 4096\
+#     "
+# else
+#     echo "Invalid model type: $2"
+#     exit 1
+# fi
+
 # Batch size
-global_batch_size=$(($3*4))
+global_batch_size=$(($micro_batch_size_rebuild*4))
 BATCH_ARGS="
     --global-batch-size $global_batch_size \
-    --micro-batch-size $3
+    --micro-batch-size $micro_batch_size_rebuild
 "
 
 
@@ -134,7 +167,7 @@ DISTRIBUTED_ARGS="
 
 TRAINING_ARGS="
     --lr 0.0015 \
-    --train-iters 1 \
+    --train-iters 2 \
     --lr-decay-iters 320000 \
     --lr-decay-style cosine \
     --min-lr 1.0e-5 \
@@ -165,6 +198,7 @@ OUTPUT_ARGS="
     --eval-iters 100000 \
     --no-save-optim \
     --no-save-rng \
+    --no-store-mid-tensor \
     --store-mid-tensor-path /workspace/data/pt \
     --store-mid-tensor-type output rng \
     --store-mid-tensor-in-categories \

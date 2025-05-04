@@ -242,6 +242,7 @@ class VocabParallelEmbedding(torch.nn.Module):
 
         # Allocate weights and initialize.
         if use_cpu_initialization:
+            get_global_memory_buffer().record((self.embedding_dim,self.num_embeddings_per_partition),"vocab weight",True,params_dtype)
             if do_transpose:
                 self.weight = Parameter(torch.empty(
                     self.embedding_dim, self.num_embeddings_per_partition,

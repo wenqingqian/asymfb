@@ -709,11 +709,20 @@ class ActivationAgent:
     
 class Split8Buffer():
   def __init__(self, rank):
+    if rank == 0 or rank == 1:
+      return
     args = get_args()
     assert args.fp16 == True, "fp16 support only"
     self.concat_buffer_piece0 = torch.empty((3 * args.micro_batch_size * args.seq_length * args.hidden_size), dtype=torch.float16, device=f"cuda:{rank}")
     self.concat_buffer_piece1 = torch.empty((3 * args.micro_batch_size * args.seq_length * args.hidden_size), dtype=torch.float16, device=f"cuda:{rank}")
     self.concat_buffer        = torch.empty((3, args.seq_length, 2 * args.micro_batch_size, args.hidden_size), dtype=torch.float16, device=f"cuda:{rank}")
+    self.concat_buffer.requires_grad = False
+    self.concat_buffer_piece0.requires_grad = False
+    self.concat_buffer_piece1.requires_grad = False
+
+    get_global_memory_buffer().record((3 * args.micro_batch_size * args.seq_length * args.hidden_size),"concat buffer piece 0", False)
+    get_global_memory_buffer().record((3 * args.micro_batch_size * args.seq_length * args.hidden_size),"concat buffer piece 1", False)
+    get_global_memory_buffer().record((3, args.seq_length, 2 * args.micro_batch_size, args.hidden_size),"concat buffer", False)
 
 def init_agents(init_only=False):
   global _BUFFER_FOR_SPLIT8

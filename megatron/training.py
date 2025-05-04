@@ -466,7 +466,8 @@ def train_step(forward_step_func, data_iterator,
         sequence_parallel=args.sequence_parallel,
         forward_only=False,
         timers=fwd_bwd_timers,
-        optimizer=optimizer_for_forward_backward_func)
+        optimizer=optimizer_for_forward_backward_func,
+        )
     timers('forward-backward').stop()
 
     #@audit-print
@@ -541,6 +542,9 @@ def train_step(forward_step_func, data_iterator,
                 tensor_parallel.store_mid_tensor(test_param, f"weight_post_attention_layernorm_layer0_after_iter{iter_}", data_category="weight")
     iter_+=1
     tensor_parallel.check_mem_occupied("\tafter optimizer gather")
+
+    # print global memory buffer allocation details
+    mpu.get_global_memory_buffer().debug_print()
 
     # Vision momentum.
     if args.vision_pretraining and args.vision_pretraining_type == "dino":

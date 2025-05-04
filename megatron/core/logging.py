@@ -15,6 +15,19 @@ def init_log(rank):
       os.mkdir(dir_name_1)
   torch.distributed.barrier()
 
+def do_log_flag():
+  args = get_args()
+  if args.no_log:
+    return False
+  return True
+
+def do_log_with_rank(info="", flush=False):
+  args = get_args()
+  if args.no_log:
+    return
+  from megatron.core import mpu
+  do_log_raw(f"----> rank {mpu.get_split_model_parallel_rank()} : {info}\n", flush=flush)
+
 def do_log(rank, tag=None, info="", category="log", flush=False):
   args = get_args()
   if args.no_log:
@@ -54,13 +67,14 @@ def set_store_mid_tensor_cnt(cnt):
   store_mid_tensor_cnt = cnt
 
 def store_mid_tensor(tensor_, name_, data_category, cnt_by_name=True, rank=True):
+  args = get_args()
+  if args.no_store_mid_tensor:
+    return
   if isinstance(tensor_, str) or isinstance(name_, torch.Tensor):
     tensor, name, type_ = name_, tensor_, data_category
   else:
     tensor, name, type_ = tensor_, name_, data_category
-  args = get_args()
-  if args.no_store_mid_tensor:
-    return
+
   pt_path = args.store_mid_tensor_path
   if args.store_mid_tensor_in_categories:
     pt_path += f"/{type_}/"
