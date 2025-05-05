@@ -25,7 +25,7 @@ from megatron.core.parallel_state import (
     get_global_memory_buffer,
     get_vocab_selective_split_parallel,
     set_parameter_parallel_mirroring_type,
-    SPMirroringType,
+    SPMirroringType
 )
 from .mappings import (
     copy_to_tensor_model_parallel_region,
@@ -48,7 +48,7 @@ from .utils import (
 from megatron import get_args
 
 from megatron.core.DEBUG import mark
-from megatron.core.split_parallel.activation_agent import get_weight_agent
+from megatron.core.split_parallel.activation_agent import get_weight_agent, get_doing_recomputation
 
 _grad_accum_fusion_available = True
 try:
@@ -324,12 +324,16 @@ class LinearWithGradAccumulationAndAsyncCommunication(torch.autograd.Function):
     @custom_fwd
     def forward(ctx, input, weight, bias, gradient_accumulation_fusion,
                 async_grad_allreduce, sequence_parallel, custom_transpose_w):
-        ctx.save_for_backward(input, weight)
-        ctx.use_bias = bias is not None
-        ctx.gradient_accumulation_fusion = gradient_accumulation_fusion
-        ctx.async_grad_allreduce = async_grad_allreduce
-        ctx.sequence_parallel = sequence_parallel
-        ctx.custom_transpose_w = custom_transpose_w
+        
+        if get_doing_recomputation() == True \
+            or get_vocab_selective_split_parallel() == True \
+            or get_split_model_parallel_world_size() <= 1:
+            ctx.save_for_backward(input, weight)
+            ctx.use_bias = bias is not None
+            ctx.gradient_accumulation_fusion = gradient_accumulation_fusion
+            ctx.async_grad_allreduce = async_grad_allreduce
+            ctx.sequence_parallel = sequence_parallel
+            ctx.custom_transpose_w = custom_transpose_w
 
         if sequence_parallel:
             world_size = get_tensor_model_parallel_world_size()

@@ -18,7 +18,7 @@ from . import p2p_communication as split_p2p_communication
 from .random import synchronize_rng_state
 from megatron.core.tensor_parallel.random import check_rng_state
 from megatron.core.DEBUG import set_global_model
-from megatron.core.tensor_parallel.logging import do_log
+from megatron.core.tensor_parallel.logging import do_log_with_rank
 import code
 import time
 import os
@@ -627,7 +627,7 @@ def forward_backward_split_selective(*,
                             grad_sync_func: Optional[Callable] = None, # unused
                             param_sync_func: Optional[Callable] = None, # unused
                             optimizer=None):
-    do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, forward backward func start\n", flush=True)
+    do_log_with_rank("forward backward func start\n", flush=True)
 
     args = get_args()
     set_global_model(model[0])
@@ -712,22 +712,22 @@ def forward_backward_split_selective(*,
 
     set_activationagent_warmup(True)
     #*[wqq] store forward_stage_io["preprocess"]
-    do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, warmup forward step preprocess start\n", flush=True)
+    do_log_with_rank("warmup forward step preprocess start\n", flush=True)
     preprocess_output = forward_step_preprocess(forward_step_func, data_iterator, model,
                                                 timers, forward_stage_io, dtype, enable_autocast)
     if split_rank not in split_forward_ranks:
         #*[wqq] store forward_stage_io["main"]
-        do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, warmup forward step main start\n", flush=True)
+        do_log_with_rank("warmup forward step main start\n", flush=True)
         main_output = forward_step_main(forward_step_func, model, preprocess_output, timers,
                                         forward_stage_io, dtype, enable_autocast)
     else:
         main_output = torch.zeros_like(preprocess_output)
         main_output.requires_grad = True
 
-    do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, synchronize rng state b2f start\n", flush=True)
+    do_log_with_rank("synchronize rng state b2f start\n", flush=True)
     synchronize_rng_state("B2F")
     #*[wqq] store forward_stage_io["postprocess"]
-    do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, warmup forward step postprocess start\n", flush=True)
+    do_log_with_rank("warmup forward step postprocess start\n", flush=True)
     post_process_output = forward_step_postprocess(forward_step_func, model, main_output,
                                                     forward_stage_io, forward_data_store, num_microbatches,
                                                     timers, collect_non_loss_data, dtype, enable_autocast)
@@ -744,28 +744,28 @@ def forward_backward_split_selective(*,
             forward_stage_io = {"main": forward_stage_io_last["main"]}
         # lbo
         #*[wqq] access forward_stage_io_last["postprocess"]
-        do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, main backward step postprocess start\n", flush=True)
+        do_log_with_rank("main backward step postprocess start\n", flush=True)
         main_output_grad = backward_step_post_process(grad_scaler, forward_stage_io_last, None, model_type,
                                                     timers, deallocate_pipeline_outputs)
         # tfr
         #*[wqq] store forward_stage_io["preprocess"]
-        do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, main forward step preprocess start\n", flush=True)
+        do_log_with_rank("main forward step preprocess start\n", flush=True)
         preprocess_output = forward_step_preprocess(forward_step_func, data_iterator, model,
                                                     timers, forward_stage_io, dtype, enable_autocast)
         assert preprocess_output.shape[0] == args.seq_length \
                and preprocess_output.shape[1] == \
                    parallel_state.get_split_model_parallel_world_size() / 4 * args.micro_batch_size
         if k==0:
-            do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, main weight agent change schedule True state start\n", flush=True)
+            do_log_with_rank("main weight agent change schedule True state start\n", flush=True)
             get_weight_agent().change_schedule_state(True)
         if split_rank not in split_forward_ranks:
             # lbm
             #*[wqq] access forward_stage_io_last["main"]
-            do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, main backward step main start\n", flush=True)
+            do_log_with_rank("main backward step main start\n", flush=True)
             preprocess_output_grad = backward_step_main(grad_scaler, forward_stage_io_last, main_output_grad, model_type,
                                                         timers, deallocate_pipeline_outputs)
 
-            do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, main update args for backward start\n", flush=True)
+            do_log_with_rank("main update args for backward start\n", flush=True)
             forward_step_func.update_args_for_backward(forward_stage_io["main"][0])
             main_output = torch.zeros_like(preprocess_output)
             main_output.requires_grad = True
@@ -777,7 +777,7 @@ def forward_backward_split_selective(*,
                 preprocess_output = preprocess_output_0.detach() if split_rank == 0 else preprocess_output_1.detach()
                 preprocess_output.requires_grad = True
             assert preprocess_output.shape[1] == args.micro_batch_size, f"Batch should be {args.micro_batch_size}, but sbh is {preprocess_output.shape}"
-            do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, main forward step main start\n", flush=True)
+            do_log_with_rank("main forward step main start\n", flush=True)
             main_output = forward_step_main(forward_step_func, model, preprocess_output, timers,
                                             forward_stage_io, dtype, enable_autocast)
             preprocess_output_grad = torch.zeros_like(main_output_grad)
@@ -790,17 +790,17 @@ def forward_backward_split_selective(*,
                 main_output.requires_grad = True
         if k == 0:
             #@note this may not be the best place to start this. the broadcast caused here may interfere the broadcast of backward of preprocess. can be started earlier, but need to tell activation agent.
-            do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, main warmup False and trigger schedule first\n", flush=True)
+            do_log_with_rank("main warmup False and trigger schedule first\n", flush=True)
             set_activationagent_warmup(False)
             get_weight_agent().change_schedule_state(False)
         # lbr
         #*[wqq] access forward_stage_io_last["preprocess"]
-        do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, main backward step preprocess start\n", flush=True)    
+        do_log_with_rank("main backward step preprocess start\n", flush=True)    
         backward_step_pre_process(grad_scaler, forward_stage_io_last, preprocess_output_grad, model_type,
                                 timers, deallocate_pipeline_outputs)
         # tfo
         #*[wqq] store forward_stage_io["postprocess"]
-        do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, main forward step postprocess start\n", flush=True)
+        do_log_with_rank("main forward step postprocess start\n", flush=True)
         post_process_output = forward_step_postprocess(forward_step_func, model, main_output,
                                                         forward_stage_io, forward_data_store, num_microbatches,
                                                         timers, collect_non_loss_data, dtype, enable_autocast)
@@ -817,20 +817,20 @@ def forward_backward_split_selective(*,
         # retain it by retaining its input tensor and output tensor.
         forward_stage_io = {"main": forward_stage_io_last["main"]}
     
-    do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, cooldown backward step postprocess start\n", flush=True)
+    do_log_with_rank("cooldown backward step postprocess start\n", flush=True)
     main_output_grad = backward_step_post_process(grad_scaler, forward_stage_io_last, None, model_type,
                                                 timers, deallocate_pipeline_outputs)
     
-    do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, cooldown finalize activation agent start\n", flush=True)
+    do_log_with_rank("cooldown finalize activation agent start\n", flush=True)
     finalize_activationagent()
     if split_rank not in split_forward_ranks:
-        do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, cooldown backward step main start\n", flush=True)
+        do_log_with_rank("cooldown backward step main start\n", flush=True)
         preprocess_output_grad = backward_step_main(grad_scaler, forward_stage_io_last, main_output_grad, model_type,
                                                     timers, deallocate_pipeline_outputs)
     else:
         preprocess_output_grad = torch.zeros_like(main_output_grad)
 
-    do_log(f"----> rank {parallel_state.get_split_model_parallel_rank()}, cooldown backward step preprocess start\n", flush=True)
+    do_log_with_rank("cooldown backward step preprocess start\n", flush=True)
     backward_step_pre_process(grad_scaler, forward_stage_io_last, preprocess_output_grad, model_type,
                             timers, deallocate_pipeline_outputs)
     

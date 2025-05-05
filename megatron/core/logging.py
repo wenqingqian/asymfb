@@ -26,7 +26,7 @@ def do_log_with_rank(info="", flush=False):
   if args.no_log:
     return
   from megatron.core import mpu
-  do_log_raw(f"----> rank {mpu.get_split_model_parallel_rank()} : {info}\n", flush=flush)
+  do_log_raw(f"\n----> rank {mpu.get_split_model_parallel_rank()} : {info}", flush=flush)
 
 def do_log(rank, tag=None, info="", category="log", flush=False):
   args = get_args()
