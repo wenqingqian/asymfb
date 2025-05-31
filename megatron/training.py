@@ -394,10 +394,12 @@ def setup_model_and_optimizer(model_provider_func,
     tensor_parallel.check_mem_occupied("\tafter get model")
 
     print_rank_0("trying to get optimizer.")
+
     optimizer = get_megatron_optimizer(model, no_wd_decay_cond,
                                        scale_lr_cond, lr_mult)
     print_rank_0("succeeded in getting optimizer.")
     opt_param_scheduler = get_optimizer_param_scheduler(optimizer)
+
     tensor_parallel.check_mem_occupied("\tafter get optimizer")
 
 
@@ -455,6 +457,8 @@ def train_step(forward_step_func, data_iterator,
     #@audit-print
     tensor_parallel.check_rng_state("start_of_forward_backward")
 
+    grad_scaler = optimizer.scale_loss
+
     losses_reduced = forward_backward_func(
         forward_step_func=forward_step_func,
         data_iterator=data_iterator,
@@ -462,7 +466,7 @@ def train_step(forward_step_func, data_iterator,
         num_microbatches=get_num_microbatches(),
         dtype=args.params_dtype,
         tensor_shape=(args.seq_length, args.micro_batch_size, args.hidden_size),
-        grad_scaler=optimizer.scale_loss,
+        grad_scaler=grad_scaler,
         sequence_parallel=args.sequence_parallel,
         forward_only=False,
         timers=fwd_bwd_timers,

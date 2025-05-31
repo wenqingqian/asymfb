@@ -167,8 +167,6 @@ class ActivationAgent:
     # [wqq] for split8
     self.hidden_states_size = torch.Size([3 * args.micro_batch_size * args.seq_length * args.hidden_size])
     self.hidden_states_size_double = torch.Size([2 * 3 * args.micro_batch_size * args.seq_length * args.hidden_size])
-    self.split8rank0 = [0,2,3,4,5,6,7]
-    self.split8rank1 = [1,2,3,4,5,6,7]
     self.waiting_bucket_name = None
     self.split8 = get_split_model_parallel_world_size() == 8
     self.split8buffer = get_buffer_for_split8(self.split8)
@@ -709,7 +707,7 @@ class ActivationAgent:
     
 class Split8Buffer():
   def __init__(self, rank):
-    if rank == 0 or rank == 1:
+    if is_rank_in_split_forward_ranks(rank):
       return
     args = get_args()
     assert args.fp16 == True, "fp16 support only"

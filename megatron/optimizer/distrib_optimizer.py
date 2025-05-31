@@ -883,7 +883,7 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
                     raw_dtype, mirroring_type = dtype
                     #@audit-ok
                     if mirroring_type.value < 6 or mirroring_type == mpu.SPMirroringType.backward:
-                        world_size = 2*data_parallel_world_size
+                        world_size = data_parallel_world_size
                     else:
                         world_size = data_parallel_world_size
                 assert buf.numel() % world_size == 0
@@ -1000,11 +1000,12 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
             #@audit-print
             # print("[rank {}]: doing gather for mirroring type {}".format(mpu.get_split_model_parallel_rank(), mirroring_type.value))
             if mirroring_type == mpu.SPMirroringType.tensor_parallel:
-                torch.distributed._all_gather_base(
-                    pbuf,
-                    pbuf_views[data_parallel_rank],
-                    group=data_parallel_group,
-                )
+                if False:
+                    torch.distributed._all_gather_base(
+                        pbuf,
+                        pbuf_views[data_parallel_rank],
+                        group=data_parallel_group,
+                    )
             elif mirroring_type.value < 6:
                 #@note the synchronization here is moved to split_parallel/activation_agent:WeightAgent. no longer needed here.
                 if False:
@@ -1036,21 +1037,23 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
                     )
             elif mirroring_type == mpu.SPMirroringType.split_parallel_fully_shared:
                 split_chunk_size = int(mpu.get_split_model_parallel_world_size() / 4)
+                rank_ = torch.distributed.get_rank() // 8
+
                 if mpu.is_rank_in_split_forward_ranks():
                     torch.distributed.recv(pbuf_views[data_parallel_rank],
-                                            src=split_chunk_size,
+                                            src=split_chunk_size+rank_*8,
                                             group=split_parallel_mirror_group_list[0])
                 elif mpu.is_rank_split_parallel_backward_0():
                     for i in range(split_chunk_size):
                         torch.distributed.send(pbuf_views[data_parallel_rank],
-                                                dst=i,
+                                                dst=i+rank_*8,
                                                 group=split_parallel_mirror_group_list[i])
-                    
-                torch.distributed._all_gather_base(
-                    pbuf,
-                    pbuf_views[data_parallel_rank],
-                    group=data_parallel_group,
-                )
+            print(f"\nrank {torch.distributed.get_rank()} must come here: mt: {mirroring_type}, pbuf shape: {pbuf.shape}, pbufview shape: {len(pbuf_views)} - {pbuf_views[data_parallel_rank].shape}, group: {data_parallel_group}")
+            torch.distributed._all_gather_base(
+                pbuf,
+                pbuf_views[data_parallel_rank],
+                group=data_parallel_group,
+            )
 
         # Copy from param buffer to each param.
         for model_id, model in enumerate(self.models):

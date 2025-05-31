@@ -266,6 +266,8 @@ def initialize_model_parallel(
     #         elif rank in ranks_backward:
     #             _TENSOR_MODEL_PARALLEL_GROUP = group_backward
     #* [wqq] simple
+    def split_global_rank(r):
+        return r + (rank//8)*8
     global _SPLIT_FORWARD_RANKS
     assert _SPLIT_FORWARD_RANKS is None
     global _SPLIT_BACKWARD_RANKS
@@ -295,16 +297,16 @@ def initialize_model_parallel(
         assert _SPLIT8_RANK0_BROADCAST_GROUP_CPU is None
         assert _SPLIT8_RANK0_BROADCAST_GROUP is None
         assert _SPLIT8_RANK1_BROADCAST_GROUP is None
-        ranks = [0,1,2,3,4,5,6,7]
+        ranks = [split_global_rank(x) for x in range(8)]
         group = torch.distributed.new_group(ranks)
         group_cpu = torch.distributed.new_group(ranks, backend="gloo")
         if rank in ranks:
             _SPLIT_MODEL_PARALLEL_GROUP = group
             _SPLIT_MODEL_PARALLEL_GROUP_CPU = group_cpu
             _SPLIT_GLOBAL_RANKS = ranks
-        ranks_forward_0 = [0]
-        ranks_forward_1 = [1]
-        ranks_backward = [2,3,4,5,6,7]
+        ranks_forward_0 = [split_global_rank(0)]
+        ranks_forward_1 = [split_global_rank(1)]
+        ranks_backward = [split_global_rank(x) for x in range(2,8)]
         _SPLIT_FORWARD_RANKS = ranks_forward_0+ranks_forward_1
         _SPLIT_BACKWARD_RANKS = ranks_backward
         group_forward_0 = torch.distributed.new_group(ranks_forward_0)
@@ -380,7 +382,7 @@ def initialize_model_parallel(
             mirror_group_list_0.append(mirror_group_0)
             mirror_group_list_1.append(mirror_group_1)
 
-        split_rank = rank
+        split_rank = rank % 8
         if split_rank == 0:
             _SPLIT_PARALLEL_MIRROR_GROUP = mirror_group_list_0
         elif split_rank == 1:
@@ -1051,9 +1053,11 @@ def get_split_backward_ranks():
     assert _SPLIT_BACKWARD_RANKS is not None
     return _SPLIT_BACKWARD_RANKS
 
-def is_rank_in_split_forward_ranks():
-    rank = get_split_model_parallel_rank()
+def is_rank_in_split_forward_ranks(rank=None):
+    if rank == None:
+        rank = get_split_model_parallel_rank()
     if rank in get_split_forward_ranks():
+        assert rank % 8 == 0 or rank % 8 == 1
         return True
     return False
 

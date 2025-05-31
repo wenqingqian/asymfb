@@ -64,8 +64,8 @@ class GlobalMemoryBuffer:
         self.tamed = {}
 
         # *DEBUG check memory occupancy 
-        # self.debug_flag = logging.do_log_flag()
-        self.debug_flag = True
+        self.debug_flag = logging.do_log_flag()
+        # self.debug_flag = True
         self.mem_occupancy_list  = []
         self.mem_buffer_acc_size = 0
         self.mem_buffer_acc_size_l = [0,0]
