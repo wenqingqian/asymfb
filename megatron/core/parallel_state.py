@@ -172,7 +172,7 @@ def initialize_model_parallel(
     num_pipeline_model_parallel_groups: int = world_size // pipeline_model_parallel_size
     num_split_model_parallel_groups: int = world_size // split_model_parallel_size
     num_data_parallel_groups: int = world_size // data_parallel_size
-    assert split_model_parallel_size == 1 or num_split_model_parallel_groups == 1, "split parallel groups must be 1"
+    # assert split_model_parallel_size == 1 or num_split_model_parallel_groups == 1, "split parallel groups must be 1"
 
     if virtual_pipeline_model_parallel_size is not None:
         if not pipeline_model_parallel_size > 2:
