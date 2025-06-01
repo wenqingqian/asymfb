@@ -2,7 +2,7 @@
 #!/bin/bash
 
 # Check if the correct number of arguments are provided
-if [ "$#" -ne 3 ]; then
+if [ "$#" -ne 4 ]; then
     echo "Usage: $0 <dist_type> <model_type> <micro_batch_size> <log>"
     exit 1
 fi
