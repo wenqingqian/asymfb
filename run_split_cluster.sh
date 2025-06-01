@@ -157,7 +157,8 @@ if [[ "$ALL_LOCAL_IPS" == *"10.0.4.164"* ]]; then
 elif [[ "$ALL_LOCAL_IPS" == *"10.0.4.169"* ]]; then
     NODE_RANK=0
 else
-    echo "WRONG IP!!!!"
+    echo "WRONG IP: $ALL_LOCAL_IPS"
+    exit 1
 fi
 
 # RDMA
