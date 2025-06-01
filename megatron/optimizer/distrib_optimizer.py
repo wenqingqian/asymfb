@@ -1048,7 +1048,7 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
                         torch.distributed.send(pbuf_views[data_parallel_rank],
                                                 dst=i+rank_*8,
                                                 group=split_parallel_mirror_group_list[i])
-            print(f"\nrank {torch.distributed.get_rank()} must come here: mt: {mirroring_type}, pbuf shape: {pbuf.shape}, pbufview shape: {len(pbuf_views)} - {pbuf_views[data_parallel_rank].shape}, group: {data_parallel_group}")
+
             torch.distributed._all_gather_base(
                 pbuf,
                 pbuf_views[data_parallel_rank],
