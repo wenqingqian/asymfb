@@ -183,7 +183,6 @@ DISTRIBUTED_ARGS="
     --node_rank $NODE_RANK \
     --master_addr $MASTER_ADDR \
     --master_port $MASTER_PORT \
-    --rdzv-backend=tcp \
 "
 
 TRAINING_ARGS="

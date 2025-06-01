@@ -166,7 +166,7 @@ def initialize_model_parallel(
     data_parallel_size: int = world_size // (tensor_model_parallel_size *
                                              split_model_parallel_size *
                                              pipeline_model_parallel_size)
-    assert data_parallel_size == 1 or split_model_parallel_size == 1, "data parallel can not be used with split model parallel together yet"
+    # assert data_parallel_size == 1 or split_model_parallel_size == 1, "data parallel can not be used with split model parallel together yet"
 
     num_tensor_model_parallel_groups: int  = world_size // tensor_model_parallel_size
     num_pipeline_model_parallel_groups: int = world_size // pipeline_model_parallel_size
