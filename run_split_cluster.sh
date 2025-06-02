@@ -146,15 +146,15 @@ get_free_port() {
 
 # Change for multinode config
 # DISTRIBUTED
-MASTER_ADDR=10.0.2.169
+MASTER_ADDR=10.0.4.169
 MASTER_PORT=29415
 NNODES=2
 
 # IP
 ALL_LOCAL_IPS=$(hostname -I)
-if [[ "$ALL_LOCAL_IPS" == *"10.0.2.164"* ]]; then
+if [[ "$ALL_LOCAL_IPS" == *"10.0.4.164"* ]]; then
     NODE_RANK=1
-elif [[ "$ALL_LOCAL_IPS" == *"10.0.2.169"* ]]; then
+elif [[ "$ALL_LOCAL_IPS" == *"10.0.4.169"* ]]; then
     NODE_RANK=0
 else
     echo "WRONG IP: $ALL_LOCAL_IPS"
@@ -164,10 +164,10 @@ fi
 # RDMA
 export NCCL_IB_DISABLE=0
 export NCCL_IB_HCA=mlx5_1
-export NCCL_SOCKET_IFNAME=ibs61
+export NCCL_SOCKET_IFNAME=ibs72
 export NCCL_DEBUG=INFO
 export GLOO_IB_DISABLE=0
-export GLOO_SOCKET_IFNAME=ibs61
+export GLOO_SOCKET_IFNAME=ibs72
 export PYTHONUNBUFFERED=1
 
 WORLD_SIZE=$(($GPUS_PER_NODE * $NNODES))
