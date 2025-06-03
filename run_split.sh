@@ -1,5 +1,8 @@
 #!/bin/bash
 
+export ALLREDUCE_STREAM_WITH_COMPUTE=0
+export SENDRECV_STREAM_WITH_COMPUTE=0
+
 # Check if the correct number of arguments are provided
 if [ "$#" -ne 3 ]; then
     echo "Usage: $0 <dist_type> <model_type> <micro_batch_size>"

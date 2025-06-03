@@ -1,5 +1,7 @@
 
 #!/bin/bash
+export ALLREDUCE_STREAM_WITH_COMPUTE=0
+export SENDRECV_STREAM_WITH_COMPUTE=0
 
 # Check if the correct number of arguments are provided
 if [ "$#" -ne 4 ]; then
