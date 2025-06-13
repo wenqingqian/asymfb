@@ -695,7 +695,7 @@ def forward_backward_split_selective(*,
                                            decoder_seq_length=decoder_seq_length,
                                            sequence_parallel=sequence_parallel)
     split_rank = parallel_state.get_split_model_parallel_rank()
-    split_forward_ranks = parallel_state.get_split_forward_ranks()
+    split_forward_ranks = parallel_state.get_split_forward_ranks(1)
 
     if parallel_state.get_split_model_parallel_world_size() != 1:
         seq_length, micro_batch_size, hidden_size = tensor_shape

@@ -42,7 +42,6 @@ from .activation_agent import ActivationAgent, get_activation_agent, is_activati
 import nvtx
 
 def synchronize_rng_state(src2dst):
-    #TODO [wqq] use batch send recv ?
     rank = torch.distributed.get_rank()
     group = get_split_model_parallel_group_cpu()
     split_chunk_size = int(get_split_model_parallel_world_size() / 4)
@@ -57,6 +56,7 @@ def synchronize_rng_state(src2dst):
             for name in cuda_rng_state_tracker_states:
                 buffer = cuda_rng_state_tracker_states[name]
                 src = split_chunk_size + int(name[-1])
+                src = src + (rank//8)*8
                 torch.distributed.recv(buffer, src=src, group=group)
                 cuda_rng_state_tracker_states[name] = buffer
             torch.set_rng_state(cpu_rng_state)

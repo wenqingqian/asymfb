@@ -84,6 +84,7 @@ _SPLIT8_RANK0_BROADCAST_GROUP = None
 _SPLIT8_RANK1_BROADCAST_GROUP = None
 _SPLIT8_RANK0_BROADCAST_GROUP_CPU = None
 
+_DATA_PARALLEL_SIZE = 1
 def initialize_model_parallel(
     tensor_model_parallel_size: int = 1,
     pipeline_model_parallel_size: int = 1,
@@ -163,11 +164,12 @@ def initialize_model_parallel(
             f"we do not currently support using other model parallel together with split model parallel."
         )
 
+    global _DATA_PARALLEL_SIZE
     data_parallel_size: int = world_size // (tensor_model_parallel_size *
                                              split_model_parallel_size *
                                              pipeline_model_parallel_size)
     # assert data_parallel_size == 1 or split_model_parallel_size == 1, "data parallel can not be used with split model parallel together yet"
-
+    _DATA_PARALLEL_SIZE = data_parallel_size
     num_tensor_model_parallel_groups: int  = world_size // tensor_model_parallel_size
     num_pipeline_model_parallel_groups: int = world_size // pipeline_model_parallel_size
     num_split_model_parallel_groups: int = world_size // split_model_parallel_size
@@ -450,6 +452,11 @@ def initialize_model_parallel(
     # we could stick it there
     if is_parent_process:
         _set_global_memory_buffer()
+
+def fix_local_split_rank_to_global_rank(rank):
+    a = torch.distributed.get_rank()
+    b = a // get_split_model_parallel_world_size()
+    return rank + b * get_split_model_parallel_world_size()
 
 def set_distributed_default_group(group):
     global _TORCH_ORIGINAL_WORLD_PROCESS_GROUP
@@ -809,9 +816,9 @@ def get_tensor_model_parallel_src_rank():
         if local_world_size == 1:
             return global_rank
         elif local_world_size == split_world_size-split_world_chunk_size:
-            return split_world_chunk_size
+            return fix_local_split_rank_to_global_rank(split_world_chunk_size)
         elif local_world_size == split_world_size:
-            return 0
+            return fix_local_split_rank_to_global_rank(0)
         else:
             assert 0, "using split model parallel, but tensor parallel size not matching! \
                         rank {}, t({}) v.s. s({})".format(global_rank, local_world_size, split_world_size)
@@ -869,18 +876,26 @@ def get_pipeline_model_parallel_prev_rank():
     return _PIPELINE_GLOBAL_RANKS[(rank_in_pipeline - 1) % world_size]
 
 
-def get_split_model_parallel_forward_ranks():
+def get_split_model_parallel_forward_ranks(mode="global"):
     """Return the global rank that serves as the forwarder in the split group"""
     assert _SPLIT_FORWARD_RANKS is not None, \
         "Split parallel group global rank is not initialized"
-    return _SPLIT_FORWARD_RANKS
+    if mode=="local":
+        split_forward_local_ranks = []
+        for r in _SPLIT_FORWARD_RANKS:
+            split_forward_local_ranks.append(r%get_split_model_parallel_world_size())
+    return get_split_forward_ranks()
 
 
-def get_split_model_parallel_backward_ranks():
+def get_split_model_parallel_backward_ranks(mode="global"):
     """Return the global ranks that serve as the backwarder in the split group, a list"""
     assert _SPLIT_BACKWARD_RANKS is not None, \
         "Split parallel group is not initialized"
-    return _SPLIT_BACKWARD_RANKS
+    if mode=="local":
+        split_backward_local_ranks = []
+        for r in _SPLIT_BACKWARD_RANKS:
+            split_backward_local_ranks.append(r%get_split_model_parallel_world_size())
+    return get_split_backward_ranks()
 
 def get_split8_rank0_broadcast_group():
     assert _SPLIT8_RANK0_BROADCAST_GROUP is not None, \
@@ -1045,25 +1060,33 @@ def destroy_model_parallel():
     global _SPLIT8_RANK0_BROADCAST_GROUP_CPU
     _SPLIT8_RANK0_BROADCAST_GROUP_CPU = None
 
-def get_split_forward_ranks():
+def get_split_forward_ranks(s=0):
     assert _SPLIT_FORWARD_RANKS is not None
+    global _DATA_PARALLEL_SIZE
+    if _DATA_PARALLEL_SIZE > 1:
+        assert s != 0, \
+            "this api only cant be used in cluster version, use is_rank_in_split_xxx_ranks instead"
     return _SPLIT_FORWARD_RANKS
 
-def get_split_backward_ranks():
+def get_split_backward_ranks(s=0):
     assert _SPLIT_BACKWARD_RANKS is not None
+    global _DATA_PARALLEL_SIZE
+    if _DATA_PARALLEL_SIZE > 1:
+        assert s != 0, \
+            "this api only cant be used in cluster version, use is_rank_in_split_xxx_ranks instead"
     return _SPLIT_BACKWARD_RANKS
 
 def is_rank_in_split_forward_ranks(rank=None):
     if rank == None:
-        rank = get_split_model_parallel_rank()
-    if rank in get_split_forward_ranks():
+        rank = torch.distributed.get_rank()
+    if rank in get_split_forward_ranks(1):
         assert rank % 8 == 0 or rank % 8 == 1
         return True
     return False
 
 def is_rank_in_split_backward_ranks():
-    rank = get_split_model_parallel_rank()
-    if rank in get_split_backward_ranks():
+    rank = torch.distributed.get_rank()
+    if rank in get_split_backward_ranks(1):
         return True
     return False
 

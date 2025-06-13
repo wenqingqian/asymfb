@@ -1207,7 +1207,7 @@ class ParallelTransformerLayer(MegatronModule):
         self.fp32_residual_connection = args.fp32_residual_connection
 
         self.split_parallel_forward = (mpu.get_split_model_parallel_world_size() > 1) and \
-                                      (mpu.get_split_model_parallel_rank() in mpu.get_split_forward_ranks())
+                                      (mpu.is_rank_in_split_forward_ranks())
         if mpu.get_split_model_parallel_world_size() > 1:
             get_weight_agent().next_layer()
         
@@ -1333,7 +1333,7 @@ class ParallelTransformerLayer(MegatronModule):
 
         do_split = -1
         if mpu.get_split_model_parallel_world_size() == 8 and \
-            rank in mpu.get_split_forward_ranks():
+            mpu.is_rank_in_split_forward_ranks():
             global ZERO_BUFFER_FOR_DROPOUT
             attention_output = torch.concat([attention_output, ZERO_BUFFER_FOR_DROPOUT] \
                                             if rank == 0 else [ZERO_BUFFER_FOR_DROPOUT, attention_output], dim=1)
@@ -1428,7 +1428,7 @@ class ParallelTransformerLayer(MegatronModule):
             residual = layernorm_input
 
         if mpu.get_split_model_parallel_world_size() == 8 and \
-            rank in mpu.get_split_forward_ranks():
+            mpu.is_rank_in_split_forward_ranks():
             mlp_output = torch.concat([mlp_output, ZERO_BUFFER_FOR_DROPOUT]\
                                      if rank == 0 else [ZERO_BUFFER_FOR_DROPOUT, mlp_output], dim=1)
 
