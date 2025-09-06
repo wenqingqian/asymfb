@@ -1,4 +1,6 @@
 #!/bin/bash
+export ALLREDUCE_STREAM_WITH_COMPUTE=0
+export SENDRECV_STREAM_WITH_COMPUTE=0
 
 # Check if the correct number of arguments are provided
 if [ "$#" -ne 3 ]; then
@@ -12,57 +14,11 @@ mkdir -p "$LOG_PATH"
 rm -r ./data/pt/
 
 
-micro_batch_size_rebuild=$3
-if [ "$1" = "tp4" ]; then
-    export CUDA_VISIBLE_DEVICES=0,1,2,3
-    GPUS_PER_NODE=4
-    DIST_ARGS="--tensor-model-parallel-size 4"
-elif [ "$1" = "split4" ]; then
-    export CUDA_VISIBLE_DEVICES=0,1,2,3
-    GPUS_PER_NODE=4
-    DIST_ARGS="
-        --split-model-parallel-size 4 \
-        --manual-pre-post-process \
-        --selective-split-parallel 
-    "
-elif [ "$1" = "tp2pp2" ]; then
-    export CUDA_VISIBLE_DEVICES=0,1,2,3
-    GPUS_PER_NODE=4
-    DIST_ARGS="
-        --pipeline-model-parallel-size 2 \
-        --tensor-model-parallel-size 2
-    "
-elif [ "$1" = "tp8" ]; then
-    export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
+
+if [ "$1" = "pp2" ]; then
+    export HIP_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
     GPUS_PER_NODE=8
-    DIST_ARGS="--tensor-model-parallel-size 8"
-elif [ "$1" = "tp4pp2" ]; then
-    export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
-    GPUS_PER_NODE=8
-    DIST_ARGS="
-        --pipeline-model-parallel-size 2 \
-        --tensor-model-parallel-size 4
-    "
-elif [ "$1" = "tp2pp4" ]; then
-    export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
-    GPUS_PER_NODE=8
-    DIST_ARGS="
-        --pipeline-model-parallel-size 4 \
-        --tensor-model-parallel-size 2
-    "
-elif [ "$1" = "pp8" ]; then
-    export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
-    GPUS_PER_NODE=8
-    DIST_ARGS="--pipeline-model-parallel-size 8"
-elif [ "$1" = "split8" ]; then
-    export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
-    GPUS_PER_NODE=8
-    DIST_ARGS="
-        --split-model-parallel-size 8 \
-        --manual-pre-post-process \
-        --selective-split-parallel 
-    "
-    micro_batch_size_rebuild=$(($micro_batch_size_rebuild / 2))
+    DIST_ARGS="--pipeline-model-parallel-size 2"
 else 
     echo "Invalid distribute type: $1"
     exit 1
@@ -100,41 +56,12 @@ else
 fi
 
 
-# # Model type
-# if [ "$2" = "opt6" ]; then
-#     MODEL_ARGS="
-#         --num-layers 32 \
-#         --hidden-size 4608 \
-#         --num-attention-heads 48 \
-#         --seq-length 2048 \
-#         --max-position-embeddings 2048 \
-#     "
-# elif [ "$2" = "opt13" ]; then
-#     MODEL_ARGS="
-#         --num-layers 8 \
-#         --hidden-size 6144 \
-#         --num-attention-heads 48 \
-#         --seq-length 2048 \
-#         --max-position-embeddings 2048\
-#     "
-# elif [ "$2" = "llama7" ]; then
-#     MODEL_ARGS="
-#         --num-layers 12 \
-#         --hidden-size 4608 \
-#         --num-attention-heads 36 \
-#         --seq-length 4096 \
-#         --max-position-embeddings 4096\
-#     "
-# else
-#     echo "Invalid model type: $2"
-#     exit 1
-# fi
 
 # Batch size
-global_batch_size=$(($micro_batch_size_rebuild*4))
+global_batch_size=$(($3*16))
 BATCH_ARGS="
     --global-batch-size $global_batch_size \
-    --micro-batch-size $micro_batch_size_rebuild
+    --micro-batch-size $3
 "
 
 
@@ -175,12 +102,7 @@ TRAINING_ARGS="
     --lr-warmup-fraction .01 \
     --clip-grad 1.0 \
     --use-rotary-position-embeddings \
-    --recompute-granularity full \
-    --recompute-method uniform \
-    --recompute-num-layers 1 \
-    --use-distributed-optimizer \
     --initial-loss-scale 8192 \
-    --fp16
 "
 
 DATA_ARGS="
@@ -191,19 +113,6 @@ DATA_ARGS="
     --split 949,50,1
 "
 
-OUTPUT_ARGS="
-    --log-interval 1 \
-    --save-interval 200000 \
-    --eval-interval 100000 \
-    --eval-iters 100000 \
-    --no-save-optim \
-    --no-save-rng \
-    --no-store-mid-tensor \
-    --store-mid-tensor-path /workspace/data/pt \
-    --store-mid-tensor-type output rng \
-    --store-mid-tensor-in-categories \
-    --no-log \
-"
 
 time=$(date "+%Y.%m.%d_%H.%M")
 
@@ -213,12 +122,7 @@ echo "$time test $1 $2 $3"
 torchrun $DISTRIBUTED_ARGS ./pretrain_gpt.py \
     $TRAINING_ARGS \
     $DATA_ARGS \
-    $OUTPUT_ARGS \
     $DIST_ARGS \
     $MODEL_ARGS \
     $BATCH_ARGS \
-    --distributed-backend nccl \
-    --no-load-rng \
-    --no-load-optim \
-    --distributed-timeout-minutes 10000 \
-    &> "$LOG_PATH/$1-$2-$3.log"
+    &> "$1.$3.log"

@@ -1,3 +1,0 @@
-https://download.sourcefind.cn:65024/directlink/4/pytorch/DAS1.3/torch-2.3.0+das.opt2.dtk24043-cp310-cp310-manylinux_2_28_x86_64.whl
-https://download.sourcefind.cn:65024/directlink/4/vision/DAS1.3/torchvision-0.18.1+das.opt1.dtk24043-cp310-cp310-manylinux_2_28_x86_64.whl
-https://download.sourcefind.cn:65024/directlink/4/apex/DAS1.3/apex-1.1.0+das.opt1.dtk24043-cp310-cp310-manylinux_2_28_x86_64.whl

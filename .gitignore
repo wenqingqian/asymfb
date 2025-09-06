@@ -7,3 +7,10 @@ output_wqq.*
 tests/pt
 
 tests/*.log
+
+*.log
+*.png
+*.db
+*.html
+*.csv
+*.pt
