@@ -511,7 +511,11 @@ def train_step(forward_step_func, data_iterator,
 
     # Update parameters.
     timers('optimizer', log_level=1).start(barrier=args.barrier_with_L1_time)
-    update_successful, grad_norm, num_zeros_in_grad = optimizer.step(args, timers)
+    if mpu.is_rank_in_split_forward_ranks():
+        optimizer.step(args, timers)
+        update_successful, grad_norm, num_zeros_in_grad = True, 0, 0
+    else:
+        update_successful, grad_norm, num_zeros_in_grad = optimizer.step(args, timers)
     timers('optimizer').stop()
     tensor_parallel.check_mem_occupied("\tafter optimizer step")
 

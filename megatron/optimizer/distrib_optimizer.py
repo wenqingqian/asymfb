@@ -915,6 +915,8 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
         grads, 3) embedding grads.
         """
 
+        if mpu.is_rank_in_split_forward_ranks():
+            return
         # All-reduce layer-norm grads (for sequence parallelism).
         timers('layernorm-grads-all-reduce', log_level=1).start(
             barrier=args.barrier_with_L1_time)
@@ -961,7 +963,9 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
         tensors are dynamically allocated. After the all-gather, the params
         can be copied from the param buffer to the param.
         """
-
+        skip = False
+        if mpu.is_rank_in_split_forward_ranks():
+            skip = True
         #@audit-print
         # print("gathering model params!")
         timers('params-all-gather', log_level=1).start(
@@ -999,13 +1003,12 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
             raw_dtype, mirroring_type = dtype
             #@audit-print
             # print("[rank {}]: doing gather for mirroring type {}".format(mpu.get_split_model_parallel_rank(), mirroring_type.value))
-            if mirroring_type == mpu.SPMirroringType.tensor_parallel:
-                if False:
-                    torch.distributed._all_gather_base(
-                        pbuf,
-                        pbuf_views[data_parallel_rank],
-                        group=data_parallel_group,
-                    )
+            if mirroring_type == mpu.SPMirroringType.tensor_parallel and not skip:
+                torch.distributed._all_gather_base(
+                    pbuf,
+                    pbuf_views[data_parallel_rank],
+                    group=data_parallel_group,
+                )
             elif mirroring_type.value < 6:
                 #@note the synchronization here is moved to split_parallel/activation_agent:WeightAgent. no longer needed here.
                 if False:
@@ -1021,20 +1024,13 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
                         pbuf_views[group_rank],
                         group=group
                     )
-            elif mirroring_type == mpu.SPMirroringType.backward:
+            elif mirroring_type == mpu.SPMirroringType.backward and not skip:
                 #@note the synchronization here is moved to split_parallel/activation_agent:WeightAgent. no longer needed here.
-                if False:
-                    group = split_parallel_mirror_group_list[0]
-                    group_rank = split_parallel_mirror_rank_list[0]
-                    dst_rank = global_rank//4*4
-                    torch.distributed.send(pbuf_views[group_rank-1],
-                                            dst=dst_rank,
-                                            group=group)
-                    torch.distributed._all_gather_base(
-                        pbuf,
-                        pbuf_views[group_rank],
-                        group=group
-                    )
+                torch.distributed._all_gather_base(
+                    pbuf,
+                    pbuf_views[data_parallel_rank],
+                    group=data_parallel_group,
+                )
             elif mirroring_type == mpu.SPMirroringType.split_parallel_fully_shared:
                 split_chunk_size = int(mpu.get_split_model_parallel_world_size() / 4)
                 rank_ = torch.distributed.get_rank() // 8
@@ -1048,20 +1044,20 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
                         torch.distributed.send(pbuf_views[data_parallel_rank],
                                                 dst=i+rank_*8,
                                                 group=split_parallel_mirror_group_list[i])
-
-            torch.distributed._all_gather_base(
-                pbuf,
-                pbuf_views[data_parallel_rank],
-                group=data_parallel_group,
-            )
-
-        # Copy from param buffer to each param.
-        for model_id, model in enumerate(self.models):
-            for dtype, param_map in model._grad_buffer_param_index_map.items():
-                for param, (buf_start, buf_end) in param_map.items():
-                    param_buf = self.param_buffers[model_id][dtype]
-                    param_buf_shard = param_buf[buf_start:buf_end]
-                    param.view(-1).detach().copy_(param_buf_shard)
+                if not skip:
+                    torch.distributed._all_gather_base(
+                        pbuf,
+                        pbuf_views[data_parallel_rank],
+                        group=data_parallel_group,
+                    )
+        if not skip:
+            # Copy from param buffer to each param.
+            for model_id, model in enumerate(self.models):
+                for dtype, param_map in model._grad_buffer_param_index_map.items():
+                    for param, (buf_start, buf_end) in param_map.items():
+                        param_buf = self.param_buffers[model_id][dtype]
+                        param_buf_shard = param_buf[buf_start:buf_end]
+                        param.view(-1).detach().copy_(param_buf_shard)
 
         timers('params-all-gather').stop()
 
