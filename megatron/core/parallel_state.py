@@ -1077,11 +1077,12 @@ def get_split_backward_ranks(s=0):
     return _SPLIT_BACKWARD_RANKS
 
 def is_rank_in_split_forward_ranks(rank=None):
-    if rank == None:
-        rank = torch.distributed.get_rank()
-    if rank in get_split_forward_ranks(1):
-        assert rank % 8 == 0 or rank % 8 == 1
-        return True
+    if get_split_model_parallel_world_size() > 1:
+        if rank == None:
+            rank = torch.distributed.get_rank()
+        if rank in get_split_forward_ranks(1):
+            assert rank % 8 == 0 or rank % 8 == 1
+            return True
     return False
 
 def is_rank_in_split_backward_ranks():

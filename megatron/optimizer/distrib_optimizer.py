@@ -1010,20 +1010,7 @@ class DistributedOptimizer(MixedPrecisionOptimizer):
                     group=data_parallel_group,
                 )
             elif mirroring_type.value < 6:
-                #@note the synchronization here is moved to split_parallel/activation_agent:WeightAgent. no longer needed here.
-                if False:
-                    # mpu.SPMirroringType.forward_split_0/1/2
-                    group = split_parallel_mirror_group_list[mirroring_type.value]
-                    group_rank = split_parallel_mirror_rank_list[mirroring_type.value]
-                    src_rank = global_rank+1 + mirroring_type.value
-                    torch.distributed.recv(pbuf_views[group_rank], 
-                                            src=src_rank,
-                                            group=group)
-                    torch.distributed._all_gather_base(
-                        pbuf,
-                        pbuf_views[group_rank],
-                        group=group
-                    )
+                pass
             elif mirroring_type == mpu.SPMirroringType.backward and not skip:
                 #@note the synchronization here is moved to split_parallel/activation_agent:WeightAgent. no longer needed here.
                 torch.distributed._all_gather_base(
