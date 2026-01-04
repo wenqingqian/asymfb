@@ -4,7 +4,8 @@
 
 import warnings
 warnings.filterwarnings("ignore", message="Failed to load image Python extension:")
-
+import faulthandler
+faulthandler.enable()
 import torch
 from functools import partial
 from megatron import get_args

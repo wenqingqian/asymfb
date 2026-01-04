@@ -696,7 +696,9 @@ def _add_regularization_args(parser):
 
 def _add_training_args(parser):
     group = parser.add_argument_group(title='training')
-
+    group.add_argument('--do-memory-optimize', action='store_true',
+                    help='If set, reduce memory usage of split parallel method on backward devices',
+                    dest='do_memory_optimize')
     group.add_argument('--custom-transpose-w-qkv', action='store_true',
                     help='If set, initialize the weight matrix in its normal form (without transposing). '
                     'This means that during forward passes, a transpose operation will be required, '

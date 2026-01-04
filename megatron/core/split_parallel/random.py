@@ -9,7 +9,7 @@ import torch
 from torch import _C
 from torch.cuda import _lazy_call, device as device_ctx_manager
 from torch.utils.checkpoint import detach_variable
-
+from .comm_agent import _do_log
 from megatron.core.parallel_state import (
     get_data_parallel_rank,
     get_tensor_model_parallel_group,
@@ -25,6 +25,7 @@ from megatron.core.parallel_state import (
     is_rank_in_split_backward_ranks,
     is_rank_split_parallel_backward_0,
     get_global_memory_buffer,
+    get_split_model_parallel_group
 )
 
 from megatron.core.tensor_parallel.logging import do_log, store_mid_tensor
@@ -38,7 +39,7 @@ from .activation_agent import set_doing_recomputation, get_doing_recomputation
 
 from megatron.core.utils import safely_set_viewless_tensor_data
 
-from .activation_agent import ActivationAgent, get_activation_agent, is_activationagent_warmup, get_weight_agent
+from .activation_agent import ActivationAgent, get_activation_agent, is_activationagent_warmup, get_weight_agent, get_async_comm_agent
 import nvtx
 
 def synchronize_rng_state(src2dst):
@@ -127,6 +128,7 @@ class SplitCheckpointFunction(torch.autograd.Function):
     @staticmethod
     @nvtx.annotate("ckpt-forward", color="red")
     def forward(ctx, run_function, distribute_saved_activations, *args):
+        _do_log("start forward main")
         if get_split_model_parallel_world_size() == 8:
             batch = get_micro_batch_size()/2 if get_split_model_parallel_rank() in get_split_model_parallel_forward_ranks() else get_micro_batch_size()
             assert args[0].shape[1] == batch, f"batch should be {batch}, but sbh is {args[0].shape}"
@@ -149,6 +151,9 @@ class SplitCheckpointFunction(torch.autograd.Function):
         fwd_cpu_rng_state_num = activation_agent.add_tensor_buffer_like("fwd_cpu_rng_state", fwd_cpu_rng_state)
         fwd_cuda_rng_state_num = activation_agent.add_tensor_buffer_like("fwd_cuda_rng_state", fwd_cuda_rng_state)
         fwd_cuda_rng_state_tracker_num = activation_agent.add_tensor_buffer_like("fwd_cuda_rng_state_tracker", fwd_cuda_rng_state_tracker)
+
+        if is_rank_in_split_backward_ranks():
+            activation_agent.record_rng_keys(fwd_cuda_rng_state_tracker.keys())
         ctx.num_dict = {"fwd_cpu_rng_state": fwd_cpu_rng_state_num, 
                         "fwd_cuda_rng_state": fwd_cuda_rng_state_num, 
                         "fwd_cuda_rng_state_tracker": fwd_cuda_rng_state_tracker_num}
@@ -168,7 +173,7 @@ class SplitCheckpointFunction(torch.autograd.Function):
 
         with torch.no_grad():
             outputs = run_function(*args)
-
+        _do_log("end forward main function")
         # [wqq] debug
         rank = get_split_model_parallel_rank()
         store_mid_tensor(fwd_cpu_rng_state,  "forward_rng_cpu_after", data_category="rng")
@@ -212,12 +217,26 @@ class SplitCheckpointFunction(torch.autograd.Function):
             return False
 
         ctx.arg_list_without_tensor = list(map(lambda x: None if tensor_need_deallocate(x) else x, args))
+        n = 0
         for arg_index, arg in enumerate(args):
             if tensor_need_deallocate(arg):
+                n += 1
+                assert n == 1
                 arg_name = activation_agent.add_tensor_buffer_like(str(arg_index), arg)
                 ctx.num_dict["args"].append(arg_name)
                 ctx.req_grad.append(arg.requires_grad)
                 activation_agent.set_tensor(arg_name, arg)
+                _do_log("start async send at backward rank no check last forward")
+                acg = get_async_comm_agent()
+                if activation_agent.do_memory_optimize:
+                # if activation_agent.do_memory_optimize and not activation_agent._last_forward():
+                    rank = torch.distributed.get_rank()
+                    if rank%8 == 2 or rank%8 == 3:
+                        dst = (rank // 8) * 8 + (rank % 8) - 2
+                        _do_log("start async send at backward rank")
+                        acg.add("send", arg, dst=dst, group=get_split_model_parallel_group())
+                        #TODO maybe need to wait 'implict_set_tensor'
+
                 rank = get_split_model_parallel_rank()
                 if get_split_model_parallel_world_size() == 8:
                     if rank == 0 or rank == 1 or rank == 2:
@@ -235,6 +254,7 @@ class SplitCheckpointFunction(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, *args):
+        _do_log("start backward main")
         assert not ctx.distribute_saved_activations, "this is not taken into consideration yet"
         if not torch.autograd._is_checkpoint_valid():
             raise RuntimeError("Checkpointing is not compatible with .grad(), "
@@ -245,17 +265,21 @@ class SplitCheckpointFunction(torch.autograd.Function):
         activation_agent = get_activation_agent()
         arg_name_list = ctx.num_dict["args"]
         inputs = ctx.arg_list_without_tensor.copy()
-
+        # _do_log(f"{inputs}")
+        # _do_log(f"{ctx.req_grad}")
         for arg_index, arg_name in enumerate(arg_name_list):
             if arg_name == None:
                 # this arg is not a tensor. inputs get it from ctx.arg_list_without_tensor.
                 continue
             # this arg is a tensor. inputs get it from somewhere else, namely activation_agent.
             arg_name = arg_name_list[arg_index]
-            arg = activation_agent.remote_get_tensor(arg_name)
+            arg = activation_agent.m_remote_get_tensor(0,(arg_name, str(arg_index)))
+            assert arg.requires_grad == False
             inputs[arg_index] = arg
         inputs = tuple(inputs)
 
+        # _do_log(f"{inputs}")
+        # _do_log(f"{ctx.req_grad}")
         #@audit-print
         store_mid_tensor("backward_input", inputs[0], data_category="io")
         store_mid_tensor("backward_output_grad", args[0], data_category="io")
@@ -272,25 +296,12 @@ class SplitCheckpointFunction(torch.autograd.Function):
         bwd_cuda_rng_state_tracker = get_cuda_rng_tracker().get_states()
 
         # Set the states to what it used to be before the forward pass.
-        fwd_cpu_rng_state = activation_agent.remote_get_tensor(ctx.num_dict["fwd_cpu_rng_state"])
-        fwd_cuda_rng_state = activation_agent.remote_get_tensor(ctx.num_dict["fwd_cuda_rng_state"])
-        fwd_cuda_rng_state_tracker = activation_agent.remote_get_tensor(ctx.num_dict["fwd_cuda_rng_state_tracker"])
+        fwd_cpu_rng_state = activation_agent.m_remote_get_tensor(1,(ctx.num_dict["fwd_cpu_rng_state"],"fwd_cpu_rng_state"))
+        fwd_cuda_rng_state = activation_agent.m_remote_get_tensor(2,(ctx.num_dict["fwd_cuda_rng_state"],"fwd_cuda_rng_state"))
+        fwd_cuda_rng_state_tracker = activation_agent.m_remote_get_tensor(3,(ctx.num_dict["fwd_cuda_rng_state_tracker"],"fwd_cuda_rng_state_tracker"))
         torch.set_rng_state(fwd_cpu_rng_state)
         _set_cuda_rng_state(fwd_cuda_rng_state)
         get_cuda_rng_tracker().set_states(fwd_cuda_rng_state_tracker)
-
-        rank = get_split_model_parallel_rank()
-        store_mid_tensor(fwd_cpu_rng_state,  "recompute_rng_cpu_before", data_category="rng")
-        store_mid_tensor(fwd_cuda_rng_state, "recompute_rng_gpu_before", data_category="rng")
-        for name, r in fwd_cuda_rng_state_tracker.items():
-            store_mid_tensor(r, f"recompute_rng_{name}_before", data_category="rng")
-
-        if get_split_model_parallel_world_size() == 8:
-            if rank == 0 or rank == 1 or rank == 2:
-                store_mid_tensor(inputs[0], "recompute_input", data_category="output")
-        if get_split_model_parallel_world_size() == 4:
-            if rank == 0 or rank == 1 or rank == 2:
-                store_mid_tensor(inputs[0], "recompute_input", data_category="output")
 
         # Compute the forward pass.
         for (inp, req_grad) in zip(inputs, ctx.req_grad):
@@ -302,18 +313,6 @@ class SplitCheckpointFunction(torch.autograd.Function):
                 set_doing_recomputation(True)
                 outputs = ctx.run_function(*detached_inputs)
                 set_doing_recomputation(False)
-        # [wqq] debug
-        rank = get_split_model_parallel_rank()
-        store_mid_tensor(fwd_cpu_rng_state,  "recompute_rng_cpu_after", data_category="rng")
-        store_mid_tensor(fwd_cuda_rng_state, "recompute_rng_gpu_after", data_category="rng")
-        for name, r in fwd_cuda_rng_state_tracker.items():
-            store_mid_tensor(r, f"recompute_rng_{name}_after", data_category="rng")
-        if get_split_model_parallel_world_size() == 8:
-            if rank == 0 or rank == 1 or rank == 2:
-                store_mid_tensor(outputs, "recompute_output", data_category="output")
-        if get_split_model_parallel_world_size() == 4:
-            if rank == 0 or rank == 1 or rank == 2:
-                store_mid_tensor(outputs, "recompute_output", data_category="output")
 
         # Set the states back to what it was at the start of this function.
         torch.set_rng_state(bwd_cpu_rng_state)
@@ -326,11 +325,10 @@ class SplitCheckpointFunction(torch.autograd.Function):
             torch.autograd.backward(outputs, args, retain_graph=False)
         grads = tuple(inp.grad if isinstance(inp, torch.Tensor) else inp
                       for inp in detached_inputs)
-        #@audit-print
-        store_mid_tensor("backward_output", outputs[0], data_category="io")
-        store_mid_tensor("backward_input_grad", grads[0], data_category="io")
+
         activation_agent.abandon_this_bucket()
         activation_agent.next_checkpoint_bucket(forward=False)
+        _do_log("end backward main function")
         return (None, None) + grads
 
 def checkpoint(function, distribute_saved_activations, *args):

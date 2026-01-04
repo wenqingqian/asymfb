@@ -65,7 +65,7 @@ class GlobalMemoryBuffer:
 
         # *DEBUG check memory occupancy 
         self.debug_flag = logging.do_log_flag()
-        # self.debug_flag = True
+        self.debug_flag = True
         self.mem_occupancy_list  = []
         self.mem_buffer_acc_size = 0
         self.mem_buffer_acc_size_l = [0,0]
@@ -174,10 +174,12 @@ class GlobalMemoryBuffer:
         self.tamed[bucket_name] = True
 
     def get_full_tensor_in_bucket(self, bucket_name):
-        assert bucket_name not in self.tamed or self.tamed[bucket_name], "{} in {}".format(bucket_name, self.tamed)
+        # assert bucket_name not in self.tamed or self.tamed[bucket_name], "{} in {}".format(bucket_name, self.tamed)
         ret = {}
         for dtype in self.bucket[bucket_name]:
             full_tensor_len = self.bucket[bucket_name][dtype][0]
+            # if (bucket_name, dtype) not in self.buffer:
+            #     self.create_for_backward(bucket_name,dtype)
             assert (bucket_name, dtype) in self.buffer, "how can this {} not be in? check all: {}".format(bucket_name, self.buffer.keys())
             ret_tensor = self.buffer[(bucket_name, dtype)]
             ret[dtype] = ret_tensor

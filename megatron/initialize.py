@@ -175,7 +175,7 @@ def _initialize_distributed():
     torch.distributed.init_process_group(
         backend=args.distributed_backend,
         world_size=args.world_size, rank=args.rank,
-        timeout=timedelta(minutes=args.distributed_timeout_minutes))
+        timeout=timedelta(minutes=2))
 
     # Set the tensor model-parallel, pipeline model-parallel, and
     # data-parallel communicators.
@@ -198,7 +198,7 @@ def _initialize_distributed():
     
     # Call the init process
     if args.split_model_parallel_size != 1:
-        init_agents()
+        init_agents(init_only=False,backward=mpu.is_rank_in_split_backward_ranks())
         #* [wqq] place here temporarily
         if mpu.get_split_model_parallel_world_size() == 8:
             mpu.set_micro_batch_size(args.micro_batch_size*2)

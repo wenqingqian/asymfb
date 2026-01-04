@@ -2,10 +2,10 @@
 
 export ALLREDUCE_STREAM_WITH_COMPUTE=0
 export SENDRECV_STREAM_WITH_COMPUTE=0
-
+export HSA_FORCE_FINE_GRAIN_PCIE=1
 # Check if the correct number of arguments are provided
-if [ "$#" -ne 3 ]; then
-    echo "Usage: $0 <dist_type> <model_type> <micro_batch_size>"
+if [ "$#" -ne 4 ]; then
+    echo "Usage: $0 <dist_type> <model_type> <micro_batch_size> <g/m>"
     exit 1
 fi
 
@@ -18,9 +18,11 @@ rm -r ./data/pt/
 micro_batch_size_rebuild=$3
 if [ "$1" = "tp4" ]; then
     export CUDA_VISIBLE_DEVICES=0,1,2,3
+    export HIP_VISIBLE_DEVICES=0,1,2,3
     GPUS_PER_NODE=4
     DIST_ARGS="--tensor-model-parallel-size 4"
 elif [ "$1" = "split4" ]; then
+    export HIP_VISIBLE_DEVICES=0,1,2,3
     export CUDA_VISIBLE_DEVICES=0,1,2,3
     GPUS_PER_NODE=4
     DIST_ARGS="
@@ -29,6 +31,7 @@ elif [ "$1" = "split4" ]; then
         --selective-split-parallel 
     "
 elif [ "$1" = "tp2pp2" ]; then
+    export HIP_VISIBLE_DEVICES=0,1,2,3
     export CUDA_VISIBLE_DEVICES=0,1,2,3
     GPUS_PER_NODE=4
     DIST_ARGS="
@@ -37,9 +40,11 @@ elif [ "$1" = "tp2pp2" ]; then
     "
 elif [ "$1" = "tp8" ]; then
     export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
+    export HIP_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
     GPUS_PER_NODE=8
     DIST_ARGS="--tensor-model-parallel-size 8"
 elif [ "$1" = "tp4pp2" ]; then
+    export HIP_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
     export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
     GPUS_PER_NODE=8
     DIST_ARGS="
@@ -47,6 +52,7 @@ elif [ "$1" = "tp4pp2" ]; then
         --tensor-model-parallel-size 4
     "
 elif [ "$1" = "tp2pp4" ]; then
+    export HIP_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
     export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
     GPUS_PER_NODE=8
     DIST_ARGS="
@@ -54,23 +60,25 @@ elif [ "$1" = "tp2pp4" ]; then
         --tensor-model-parallel-size 2
     "
 elif [ "$1" = "pp8" ]; then
+    export HIP_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
     export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
     GPUS_PER_NODE=8
     DIST_ARGS="--pipeline-model-parallel-size 8"
 elif [ "$1" = "split8" ]; then
+    export HIP_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
     export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
     GPUS_PER_NODE=8
     DIST_ARGS="
         --split-model-parallel-size 8 \
         --manual-pre-post-process \
-        --selective-split-parallel 
+        --selective-split-parallel \
+        --do-memory-optimize \
     "
     micro_batch_size_rebuild=$(($micro_batch_size_rebuild / 2))
 else 
     echo "Invalid distribute type: $1"
     exit 1
 fi
-
 
 # Model type
 if [ "$2" = "opt6" ]; then
@@ -83,7 +91,7 @@ if [ "$2" = "opt6" ]; then
     "
 elif [ "$2" = "opt13" ]; then
     MODEL_ARGS="
-        --num-layers 8 \
+        --num-layers 20 \
         --hidden-size 6144 \
         --num-attention-heads 48 \
         --seq-length 2048 \
@@ -96,6 +104,14 @@ elif [ "$2" = "llama7" ]; then
         --num-attention-heads 36 \
         --seq-length 4096 \
         --max-position-embeddings 4096\
+    "
+elif [ "$2" = "topt6" ]; then
+    MODEL_ARGS="
+        --num-layers 32 \
+        --hidden-size 4608 \
+        --num-attention-heads 48 \
+        --seq-length 2048 \
+        --max-position-embeddings 2048 \
     "
 else
     echo "Invalid model type: $2"
@@ -134,7 +150,7 @@ fi
 # fi
 
 # Batch size
-global_batch_size=$(($micro_batch_size_rebuild*4))
+global_batch_size=$(($micro_batch_size_rebuild*$4))
 BATCH_ARGS="
     --global-batch-size $global_batch_size \
     --micro-batch-size $micro_batch_size_rebuild
@@ -169,8 +185,8 @@ DISTRIBUTED_ARGS="
 "
 
 TRAINING_ARGS="
-    --lr 0.0015 \
-    --train-iters 2 \
+    --lr 0.00015 \
+    --train-iters 3 \
     --lr-decay-iters 320000 \
     --lr-decay-style cosine \
     --min-lr 1.0e-5 \
@@ -212,6 +228,15 @@ time=$(date "+%Y.%m.%d_%H.%M")
 
 echo "$time test $1 $2 $3"
 
+rm 0_log.log
+rm 1_log.log
+rm 2_log.log
+rm 3_log.log
+rm 4_log.log
+rm 5_log.log
+rm 6_log.log
+rm 7_log.log
+
 # Execute training command and redirect output to log file
 torchrun $DISTRIBUTED_ARGS ./pretrain_gpt.py \
     $TRAINING_ARGS \
@@ -223,5 +248,5 @@ torchrun $DISTRIBUTED_ARGS ./pretrain_gpt.py \
     --distributed-backend nccl \
     --no-load-rng \
     --no-load-optim \
-    --distributed-timeout-minutes 10000 \
-    &> "$LOG_PATH/$1-$2-$3.log"
+    --distributed-timeout-minutes 1 \
+    &> "$1-$2-$3-$4.log"

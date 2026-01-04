@@ -44,6 +44,12 @@ from megatron.core.pipeline_parallel import get_forward_backward_func
 from megatron.utils import report_memory
 from megatron.model.vision.knn_monitor import compute_feature_bank
 
+def _do_log(msg):
+    return
+    with open(f'{torch.distributed.get_rank()}_log.log', 'a') as file:
+        print(msg, file=file, flush=True)
+    print(f"rank {torch.distributed.get_rank()}: {msg}", flush=True)
+
 global START_TIME,END_TIME
 
 def print_datetime(string):
@@ -482,33 +488,12 @@ def train_step(forward_step_func, data_iterator,
         torch.cuda.empty_cache()
     tensor_parallel.check_mem_occupied("\tafter fb")
 
+
+    _do_log("=== start do grads reduce ===")
     # Reduce gradients.
     optimizer.reduce_model_grads(args, timers)
-    tensor_parallel.check_mem_occupied("\tafter opt reduce")
 
-    # Vision gradients.
-    if args.vision_pretraining and args.vision_pretraining_type == "dino":
-        unwrapped_model = unwrap_model(model[0],
-                                       (torchDDP, LocalDDP, Float16Module))
-        unwrapped_model.cancel_gradients_last_layer(args.curr_iteration)
-
-    #@audit-print
-    for name, test_param in model[0].named_parameters():
-        if mpu.get_split_model_parallel_rank() != 0:
-            check_name = "module.module.language_model.encoder.layers.0.self_attention.query_key_value.weight"
-        else:
-            check_name = "module.module.language_model.encoder.layers.0.self_attention.query_key_value.0.weight"
-        if name == check_name:
-            tensor_parallel.store_mid_tensor("value_before_optimstep", test_param, data_category="grad")
-
-    global iter_
-    if iter_ == 0:
-        for name, test_param in model[0].named_parameters():
-            if name == "module.module.language_model.encoder.layers.0.input_layernorm.weight":
-                tensor_parallel.store_mid_tensor(test_param, "weight_input_layernorm_layer0_before", data_category="layernorm_weight")
-            if name == "module.module.language_model.encoder.layers.0.post_attention_layernorm.weight":
-                tensor_parallel.store_mid_tensor(test_param, "weight_post_attention_layernorm_layer0_before", data_category="layernorm_weight")
-
+    _do_log("=== start do optimize ===")
     # Update parameters.
     timers('optimizer', log_level=1).start(barrier=args.barrier_with_L1_time)
     if mpu.is_rank_in_split_forward_ranks():
@@ -534,25 +519,20 @@ def train_step(forward_step_func, data_iterator,
         if name == "module.module.language_model.encoder.layers.0.self_attention.query_key_value.weight":
             tensor_parallel.store_mid_tensor("grad_per_step", test_param.main_grad, data_category="grad")
 
+
+    _do_log("=== start do model gather ===")
     #@audit-print
     if update_successful:
         optimizer.gather_model_params(args, timers)
+        # pass
         # print("model param update successfully!")
     else:
         assert 0
         pass
         # print("model param update unsuccessfully!")
-    if iter_ != 0:
-        for name, test_param in model[0].named_parameters():
-            if name == "module.module.language_model.encoder.layers.0.input_layernorm.weight":
-                tensor_parallel.store_mid_tensor(test_param, f"weight_input_layernorm_layer0_after_iter{iter_}", data_category="weight")
-            if name == "module.module.language_model.encoder.layers.0.post_attention_layernorm.weight":
-                tensor_parallel.store_mid_tensor(test_param, f"weight_post_attention_layernorm_layer0_after_iter{iter_}", data_category="weight")
-    iter_+=1
-    tensor_parallel.check_mem_occupied("\tafter optimizer gather")
 
     # print global memory buffer allocation details
-    mpu.get_global_memory_buffer().debug_print()
+    # mpu.get_global_memory_buffer().debug_print()
 
     # Vision momentum.
     if args.vision_pretraining and args.vision_pretraining_type == "dino":
@@ -574,7 +554,7 @@ def train_step(forward_step_func, data_iterator,
     if args.empty_unused_memory_level >= 2:
         torch.cuda.empty_cache()
 
-
+    _do_log("=== end train ===")
     #@audit-print
     tensor_parallel.check_rng_state("end_of_train_step")
     
@@ -594,7 +574,7 @@ def train_step(forward_step_func, data_iterator,
             check_name = "module.module.language_model.encoder.layers.0.self_attention.query_key_value.0.weight"
         if name == check_name:
             tensor_parallel.store_mid_tensor("end_of_train_step", test_param, data_category="grad")
-
+    
     return {}, skipped_iter, grad_norm, num_zeros_in_grad
 
 

@@ -8,3 +8,8 @@ tests/pt
 
 tests/*.log
 t.py
+*.log
+
+*.db
+*.html
+*.csv

@@ -311,6 +311,7 @@ class VocabParallelEmbedding(torch.nn.Module):
             output_parallel[input_mask, :] = 0.0
         # Reduce across all the model parallel GPUs.
         if not self.on_split_parallel_group:
+            assert 0
             output = reduce_from_tensor_model_parallel_region(output_parallel)
         else:
             output = broadcast_to_tensor_model_parallel_region(output_parallel, broadcast_on_forward=False)

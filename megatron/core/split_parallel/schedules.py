@@ -6,7 +6,7 @@ from typing import Callable, Iterator, List, Optional, Union
 import torch
 from torch.autograd.variable import Variable
 from torch.nn.parallel.distributed import DistributedDataParallel as torchDDP
-
+from .comm_agent import _do_log
 from megatron import get_args
 from megatron.core import parallel_state
 from megatron.core.pipeline_parallel import p2p_communication
@@ -628,7 +628,7 @@ def forward_backward_split_selective(*,
                             param_sync_func: Optional[Callable] = None, # unused
                             optimizer=None):
     do_log_with_rank("forward backward func start\n", flush=True)
-
+    _do_log("=== start fb ===")
     args = get_args()
     set_global_model(model[0])
 
@@ -709,7 +709,7 @@ def forward_backward_split_selective(*,
 
     buffer_zero = torch.zeros((args.seq_length, args.micro_batch_size, args.hidden_size), dtype=torch.float16, device=torch.cuda.current_device())
     buffer_zero.requires_grad = False
-
+    _do_log("=== start warmup ===")
     set_activationagent_warmup(True)
     #*[wqq] store forward_stage_io["preprocess"]
     do_log_with_rank("warmup forward step preprocess start\n", flush=True)
@@ -721,6 +721,8 @@ def forward_backward_split_selective(*,
         main_output = forward_step_main(forward_step_func, model, preprocess_output, timers,
                                         forward_stage_io, dtype, enable_autocast)
     else:
+        # store tensor at forward ranks
+        get_activation_agent().do_warmup_synchronize()
         main_output = torch.zeros_like(preprocess_output)
         main_output.requires_grad = True
 
@@ -732,6 +734,7 @@ def forward_backward_split_selective(*,
                                                     forward_stage_io, forward_data_store, num_microbatches,
                                                     timers, collect_non_loss_data, dtype, enable_autocast)
 
+    _do_log("=== start steady ===")
     for k in range(num_microbatches_remaining):
         # symbol below: l-last, t-this, f-forward, b-backward, r-preprocess, m-main, o-postprocess
         # each iteration contains: lbo-tfr-[lbm & tfm]-lbr-tfo
@@ -742,6 +745,8 @@ def forward_backward_split_selective(*,
             # for backward-GPUs, the main transformer model graph should not be destroyed.
             # retain it by retaining its input tensor and output tensor.
             forward_stage_io = {"main": forward_stage_io_last["main"]}
+        if args.do_memory_optimize and k == 0:
+            set_activationagent_warmup(False)
         # lbo
         #*[wqq] access forward_stage_io_last["postprocess"]
         do_log_with_rank("main backward step postprocess start\n", flush=True)
@@ -791,7 +796,8 @@ def forward_backward_split_selective(*,
         if k == 0:
             #@note this may not be the best place to start this. the broadcast caused here may interfere the broadcast of backward of preprocess. can be started earlier, but need to tell activation agent.
             do_log_with_rank("main warmup False and trigger schedule first\n", flush=True)
-            set_activationagent_warmup(False)
+            if not args.do_memory_optimize:
+                set_activationagent_warmup(False)
             get_weight_agent().change_schedule_state(False)
         # lbr
         #*[wqq] access forward_stage_io_last["preprocess"]
@@ -808,6 +814,7 @@ def forward_backward_split_selective(*,
         # print("[rank {}]: iteration {} forward/backward succeeded!".format(split_rank, k))
 
 
+    _do_log("=== start cooldown ===")
     # do cooldown-backward
     forward_stage_io_last = forward_stage_io
     if split_rank in split_forward_ranks:
@@ -831,8 +838,10 @@ def forward_backward_split_selective(*,
         preprocess_output_grad = torch.zeros_like(main_output_grad)
 
     do_log_with_rank("cooldown backward step preprocess start\n", flush=True)
+    _do_log("start last preprocess backward")
     backward_step_pre_process(grad_scaler, forward_stage_io_last, preprocess_output_grad, model_type,
                             timers, deallocate_pipeline_outputs)
+    _do_log("end last preprocess backward")
     
     #@audit-print
     # print(f"[rank {split_rank}]: checking: finished all!")
@@ -851,7 +860,9 @@ def forward_backward_split_selective(*,
         enable_grad_sync()
         if grad_sync_func is not None:
             grad_sync_func(model.parameters())
-
+    _do_log("=== end fb ===")
+    
+    get_activation_agent().fresh()
     return forward_data_store
 
 def get_tensor_shapes(*,

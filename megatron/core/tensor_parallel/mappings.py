@@ -15,7 +15,7 @@ from .utils import split_tensor_along_last_dim
 from megatron.core.split_parallel.activation_agent import get_activation_agent, get_doing_recomputation
 from megatron.core.tensor_parallel.logging import do_log_with_rank
 
-def _reduce(input_, is_all_gpu=False):
+def _reduce(input_, is_all_gpu=False, do_assert=True):
     """All-reduce the input tensor across model parallel group."""
 
     # Bypass the function if we are using only 1 GPU.
@@ -24,9 +24,14 @@ def _reduce(input_, is_all_gpu=False):
 
     # All-reduce.
     do_log_with_rank("_reduce actually start")
+    group = get_tensor_model_parallel_group()
     if is_all_gpu:
-        assert get_tensor_model_parallel_group() == get_split_model_parallel_group()
-    torch.distributed.all_reduce(input_, group=get_tensor_model_parallel_group())
+        if not do_assert:
+            group = get_split_model_parallel_group()
+        else:
+            assert get_tensor_model_parallel_group() == get_split_model_parallel_group()
+            group = get_split_model_parallel_group()
+    torch.distributed.all_reduce(input_, group=group)
 
     return input_
 
@@ -161,7 +166,8 @@ class _ReduceFromModelParallelRegion(torch.autograd.Function):
             activation_agent = get_activation_agent()
             if not get_doing_recomputation():
                 # if is really doing forward, do _reduce, and set value to activation agent
-                result = _reduce(input_)
+                flag = activation_agent.do_memory_optimize
+                result = _reduce(input_, is_all_gpu=flag, do_assert=not flag)
                 activation_agent.implicit_set_tensor("reduce", result)
             else:
                 # if is doing recomputation, don't do _reduce. Instead, directly get result from activation agent
