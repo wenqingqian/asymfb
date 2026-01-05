@@ -313,7 +313,6 @@ class SplitCheckpointFunction(torch.autograd.Function):
                 set_doing_recomputation(True)
                 outputs = ctx.run_function(*detached_inputs)
                 set_doing_recomputation(False)
-
         # Set the states back to what it was at the start of this function.
         torch.set_rng_state(bwd_cpu_rng_state)
         _set_cuda_rng_state(bwd_cuda_rng_state)
@@ -325,7 +324,7 @@ class SplitCheckpointFunction(torch.autograd.Function):
             torch.autograd.backward(outputs, args, retain_graph=False)
         grads = tuple(inp.grad if isinstance(inp, torch.Tensor) else inp
                       for inp in detached_inputs)
-
+        activation_agent.wait_last_schedule()
         activation_agent.abandon_this_bucket()
         activation_agent.next_checkpoint_bucket(forward=False)
         _do_log("end backward main function")

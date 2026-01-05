@@ -1052,7 +1052,13 @@ class ActivationAgentForBackward:
 
         self.waiting_req_list = []
         self.last_backward = False
-    
+
+        self.copy_stream = torch.cuda.Stream()
+        self.current_copy_event = None
+
+        self.cbpi = 0
+        self.need_wait_schedule = False
+
     def _last_layer(self):
         return self.layer == self.num_layers - 1
 
@@ -1068,11 +1074,17 @@ class ActivationAgentForBackward:
         return
     def abandon_this_bucket(self,*args):
         return
+    def _sync_copy(self):
+        if self.current_copy_event is not None:
+            cs = torch.cuda.current_stream()
+            cs.wait_event(self.current_copy_event)
+            self.current_copy_event = None
     
     def m_remote_get_tensor(self, id, other):
         self.try_do_next_schedule()
+        self._sync_copy()
         if id == 0:
-            return self.split8buffer.concat_buffer_copy[2]
+            return self.split8buffer.concat_buffer[2]
         if id == 1:
             return self.rngbuffer_piece_list[0]
         if id == 2:
@@ -1088,8 +1100,9 @@ class ActivationAgentForBackward:
     
     def implicit_remote_get_tensor(self):
         self.try_do_next_schedule()
+        self._sync_copy()
         self.implicit_tensor_id = (self.implicit_tensor_id + 1) % 2
-        return self.split8buffer.concat_buffer_copy[self.implicit_tensor_id]
+        return self.split8buffer.concat_buffer[self.implicit_tensor_id]
     
     def record_rng_keys(self, label):
         if self.label is None:
@@ -1127,13 +1140,13 @@ class ActivationAgentForBackward:
             if types == do_act:
                 assert is_rank_in_split_backward_ranks()
                 req1 = torch.distributed.broadcast(
-                    self.split8buffer.concat_buffer_piece0,
+                    self.split8buffer.concat_buffer_piece0_list[self.cbpi],
                     src=src_rank[0],
                     group=group[0],
                     async_op=True,
                 )
                 req2 = torch.distributed.broadcast(
-                    self.split8buffer.concat_buffer_piece1,
+                    self.split8buffer.concat_buffer_piece2_list[self.cbpi],
                     src=src_rank[1],
                     group=group[1],
                     async_op=True,
@@ -1153,10 +1166,14 @@ class ActivationAgentForBackward:
 
         do_broadcast_for_tensor(do_rng)
         do_broadcast_for_tensor(do_act)
+        self.need_wait_schedule = True
         _do_log("end do next schedule")
         return
 
     def wait_last_schedule(self):
+        if not self.need_wait_schedule:
+            return
+        self.need_wait_schedule = False
         args = get_args()
 
         for req in self.waiting_req_list:
@@ -1165,32 +1182,41 @@ class ActivationAgentForBackward:
 
         # for split8 concat
         assert is_rank_in_split_backward_ranks()
-        if self.waiting_bucket:
-            do_log_with_rank("do twice hidden state concat on backward rank")
-            buffer0 = self.split8buffer.concat_buffer_piece0.view(
-                3, args.seq_length, args.micro_batch_size, args.hidden_size
-            )
-            buffer1 = self.split8buffer.concat_buffer_piece1.view(
-                3, args.seq_length, args.micro_batch_size, args.hidden_size
-            )
-            self.split8buffer.concat_buffer_copy[
-                :, :, : args.micro_batch_size, :
-            ] = buffer0
-            self.split8buffer.concat_buffer_copy[
-                :, :, args.micro_batch_size :, :
-            ] = buffer1
-            self.waiting_bucket = False
-
-        # self.split8buffer.concat_buffer_copy.copy_(self.split8buffer.concat_buffer)
-        self.rngbuffer_copy.copy_(self.rngbuffer)
-        split_lengths = [5056] + [16] * 7
-        self.rngbuffer_piece_list = []
-        current_idx = 0
-        for length in split_lengths:
-            tensor_slice = self.rngbuffer_copy[current_idx : current_idx + length]
-            self.rngbuffer_piece_list.append(tensor_slice)
-            current_idx += length 
         self.waiting_req_list = []
+        if self.waiting_bucket:
+            current_cbpi = self.cbpi
+            self.cbpi = (self.cbpi + 1) % 2
+        
+        self.current_copy_event = torch.cuda.Event(enable_timing=False)
+        with torch.cuda.stream(self.copy_stream):
+            
+            if self.waiting_bucket:
+                do_log_with_rank("do twice hidden state concat on backward rank")
+                buffer0 = self.split8buffer.concat_buffer_piece0_list[current_cbpi].view(
+                    3, args.seq_length, args.micro_batch_size, args.hidden_size
+                )
+                buffer1 = self.split8buffer.concat_buffer_piece2_list[current_cbpi].view(
+                    3, args.seq_length, args.micro_batch_size, args.hidden_size
+                )
+
+                self.split8buffer.concat_buffer[
+                    :, :, : args.micro_batch_size, :
+                ] = buffer0
+                self.split8buffer.concat_buffer[
+                    :, :, args.micro_batch_size :, :
+                ] = buffer1
+                self.waiting_bucket = False
+
+            self.rngbuffer_copy.copy_(self.rngbuffer)
+            split_lengths = [5056] + [16] * 7
+            self.rngbuffer_piece_list = []
+            current_idx = 0
+            for length in split_lengths:
+                tensor_slice = self.rngbuffer_copy[current_idx : current_idx + length]
+                self.rngbuffer_piece_list.append(tensor_slice)
+                current_idx += length 
+
+            self.current_copy_event.record(stream=self.copy_stream)
         return
 
     def finalize_schedule(self):
@@ -1208,7 +1234,9 @@ class ActivationAgentForBackward:
         self.operation_cnt_max = 6
         self.waiting_req_list = []
         self.last_backward = False
-
+        self.current_copy_event = None
+        self.cbpi = 0
+        self.need_wait_schedule = False
 
 class Split8Buffer:
     def __init__(self, rank):
@@ -1226,21 +1254,31 @@ class Split8Buffer:
             dtype=torch.float16,
             device=f"cuda:{rank}",
         )
+        self.concat_buffer_piece2 = torch.empty(
+            (3 * args.micro_batch_size * args.seq_length * args.hidden_size),
+            dtype=torch.float16,
+            device=f"cuda:{rank}",
+        )
+        self.concat_buffer_piece3 = torch.empty(
+            (3 * args.micro_batch_size * args.seq_length * args.hidden_size),
+            dtype=torch.float16,
+            device=f"cuda:{rank}",
+        )
+
         self.concat_buffer = torch.empty(
             (3, args.seq_length, 2 * args.micro_batch_size, args.hidden_size),
             dtype=torch.float16,
             device=f"cuda:{rank}",
         )
-        self.concat_buffer_copy = torch.empty(
-            (3, args.seq_length, 2 * args.micro_batch_size, args.hidden_size),
-            dtype=torch.float16,
-            device=f"cuda:{rank}",
-        )
-        self.concat_buffer_copy.requires_grad = False
+
         self.concat_buffer.requires_grad = False
         self.concat_buffer_piece0.requires_grad = False
         self.concat_buffer_piece1.requires_grad = False
+        self.concat_buffer_piece2.requires_grad = False
+        self.concat_buffer_piece3.requires_grad = False
 
+        self.concat_buffer_piece0_list = [self.concat_buffer_piece0, self.concat_buffer_piece1]
+        self.concat_buffer_piece2_list = [self.concat_buffer_piece2, self.concat_buffer_piece3]
         get_global_memory_buffer().record(
             (3 * args.micro_batch_size * args.seq_length * args.hidden_size),
             "concat buffer piece 0",
