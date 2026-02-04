@@ -81,7 +81,7 @@ def verify_output_within_layer(PATH):
     new_list = expand_with(split8_mid_tensor_list, '@')
     new_list = expand_with(new_list, '*')
 
-    assumed_shape = torch.Size([2048,2,4608])
+    assumed_shape = torch.Size([2048,1,4608])
 
     flag = True
     n = 0

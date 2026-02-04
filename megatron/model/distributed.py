@@ -10,7 +10,7 @@ from torch._utils import _flatten_dense_tensors, _unflatten_dense_tensors
 from megatron import get_args
 from megatron.core import mpu, tensor_parallel
 from .module import MegatronModule
-
+from megatron.core.parallel_state import is_rank_in_split_forward_ranks
 
 class MemoryBuffer:
 
@@ -32,7 +32,9 @@ class MemoryBuffer:
         self.data.zero_()
 
 
-    def get(self, shape, start_index):
+    def get(self, shape, start_index, forward = False):
+        if forward:
+            return self.data
         """Return a tensor with the input `shape` as a view into the
         1-D data starting at `start_index`."""
         end_index = start_index + shape.numel()
@@ -107,7 +109,8 @@ class DistributedDataParallel(DistributedDataParallelBase):
         if self.accumulate_allreduce_grads_in_fp32 \
           and not args.overlapped_distributed_optimizer:
             assert self.use_contiguous_buffers
-
+        self.is_forward = False
+        # self.is_forward = is_rank_in_split_forward_ranks()
         # ===================================
         # Rest of this part applies only to
         # the case we use continuous buffers.
@@ -144,7 +147,8 @@ class DistributedDataParallel(DistributedDataParallelBase):
                 # all tensors have equal size. See: optimizer.py.)
                 num_elements_padded = 2*data_parallel_world_size * \
                     int(math.ceil(num_elements / (2*data_parallel_world_size)))
-
+                if self.is_forward:
+                    num_elements, num_elements_padded = 1, 1
                 # Allocate grad buffer.
                 self._grad_buffers[dtype] = MemoryBuffer(num_elements,
                                                          num_elements_padded,
@@ -157,7 +161,7 @@ class DistributedDataParallel(DistributedDataParallelBase):
                 if param.requires_grad or dtype[1].value < 3:
                     type_num_elements[dtype] -= param.data.nelement()
                     param.main_grad = self._grad_buffers[dtype].get(
-                        param.data.shape, type_num_elements[dtype])
+                        param.data.shape, type_num_elements[dtype], forward=self.is_forward)
                     if dtype not in self._grad_buffer_param_index_map:
                         self._grad_buffer_param_index_map[dtype] = {}
                     self._grad_buffer_param_index_map[dtype][param] = (
@@ -179,13 +183,17 @@ class DistributedDataParallel(DistributedDataParallelBase):
                         param_tmp = param.expand_as(param)
                         # Get the gradient accumulator functtion.
                         grad_acc = param_tmp.grad_fn.next_functions[0][0]
-                        grad_acc.register_hook(self._make_param_hook(param))
+                        grad_acc.register_hook(self._make_param_hook(param, self.is_forward))
                         self.grad_accs.append(grad_acc)
 
 
-    def _make_param_hook(self, param):
+    def _make_param_hook(self, param, forward):
         """Create the all-reduce hook for backprop."""
         # Hook used for back-prop.
+        def param_none(*unused):
+            if param.grad is not None:
+                param.grad = None
+            return
         def param_hook(*unused):
             # Add the gradient to the buffer.
             if param.grad is not None:
@@ -193,6 +201,8 @@ class DistributedDataParallel(DistributedDataParallelBase):
                 param.main_grad.add_(param.grad.data)
                 # Now we can deallocate grad memory.
                 param.grad = None
+        if forward:
+            return param_none
         return param_hook
 
 
@@ -205,6 +215,8 @@ class DistributedDataParallel(DistributedDataParallelBase):
 
 
     def broadcast_params(self):
+        if self.is_forward:
+            return
         for param in self.module.parameters():
             torch.distributed.broadcast(param.data,
                                         src=mpu.get_data_parallel_src_rank(),
@@ -212,6 +224,8 @@ class DistributedDataParallel(DistributedDataParallelBase):
 
 
     def allreduce_gradients(self):
+        if self.is_forward:
+            return
         """Reduce gradients across data parallel ranks."""
         # If we have buffers, simply reduce the data in the buffer.
         if self._grad_buffers is not None:

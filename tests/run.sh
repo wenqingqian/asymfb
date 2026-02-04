@@ -39,6 +39,10 @@ elif [ "$1" = "random" ]; then
     # Test rng state 
     echo "Testing rng state by different size"
     torchrun $DISTRIBUTED_ARGS random_.py &> "$(pwd)/output_wqq.rd.log"
+elif [ "$1" = "allreduce" ]; then
+    # Test rng state 
+    echo "Testing allreduce"
+    torchrun $DISTRIBUTED_ARGS test_allreduce.py &> "$(pwd)/output_wqq.ta.log"
 else
     echo "Invalid option $1"
 fi

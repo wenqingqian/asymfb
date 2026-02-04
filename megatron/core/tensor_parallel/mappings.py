@@ -12,7 +12,7 @@ from megatron.core.parallel_state import (
     get_split_model_parallel_rank
 )
 from .utils import split_tensor_along_last_dim
-from megatron.core.split_parallel.activation_agent import get_activation_agent, get_doing_recomputation
+from megatron.core.split_parallel.activation_agent import get_activation_agent, get_doing_recomputation, get_async_comm_agent
 from megatron.core.tensor_parallel.logging import do_log_with_rank
 
 def _reduce(input_, is_all_gpu=False, do_assert=True):
@@ -167,8 +167,15 @@ class _ReduceFromModelParallelRegion(torch.autograd.Function):
             if not get_doing_recomputation():
                 # if is really doing forward, do _reduce, and set value to activation agent
                 flag = activation_agent.do_memory_optimize
+                # flag = False
                 result = _reduce(input_, is_all_gpu=flag, do_assert=not flag)
                 activation_agent.implicit_set_tensor("reduce", result)
+                # acg = get_async_comm_agent()
+                # rank = torch.distributed.get_rank()
+                # if rank%8 == 4 or rank%8 == 5:
+                #     dst = (rank // 8) * 8 + (rank % 8) - 4
+                #     acg.add("send", result, dst=dst, group=get_split_model_parallel_group())
+                    # group干扰问题
             else:
                 # if is doing recomputation, don't do _reduce. Instead, directly get result from activation agent
                 result = activation_agent.implicit_remote_get_tensor()
